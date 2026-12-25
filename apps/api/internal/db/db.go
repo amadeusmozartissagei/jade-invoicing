@@ -2,6 +2,8 @@
 // transactions (ADR 0005, ADR 0007).
 package db
 
+//go:generate go run ./schemaversion ../../../../supabase/migrations schema_version.gen.go
+
 import (
 	"context"
 	"fmt"
