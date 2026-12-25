@@ -21,7 +21,7 @@ type view struct {
 	Lines     []lineView `json:"lines"`
 	TaxHeader []string   `json:"tax_header"`
 	Taxes     [][]string `json:"taxes"`
-	Totals    []pair     `json:"totals"`
+	Totals    []total    `json:"totals"`
 	Notes     []string   `json:"notes"`
 }
 
@@ -33,6 +33,13 @@ type partyView struct {
 type pair struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+}
+
+// total is one row of the totals. Payable marks what the buyer has to pay,
+// which the template sets in bold.
+type total struct {
+	pair
+	Payable bool `json:"payable"`
 }
 
 type lineView struct {
@@ -160,7 +167,7 @@ func buildView(in Input) (view, error) {
 	// JSON null.
 	v := view{
 		Lang: l.lang, Title: title, Columns: l.columns, TaxHeader: l.taxHeader,
-		Meta: []pair{}, Lines: []lineView{}, Taxes: [][]string{}, Totals: []pair{}, Notes: []string{},
+		Meta: []pair{}, Lines: []lineView{}, Taxes: [][]string{}, Totals: []total{}, Notes: []string{},
 	}
 	v.Seller = partyView{Heading: l.seller, Lines: l.partyLines(in.Seller, in.Jurisdiction, true)}
 	v.Buyer = partyView{Lines: l.partyLines(in.Buyer, in.Jurisdiction, false)}
@@ -245,14 +252,17 @@ func buildView(in Input) (view, error) {
 		v.Taxes = append(v.Taxes, []string{label, money(b.TaxableAmount), money(b.TaxAmount)})
 	}
 
-	total := func(label string, d decimal.Decimal) { v.Totals = append(v.Totals, pair{label, money(d)}) }
-	total(l.netTotal, in.TaxExclusiveTotal)
-	total(l.taxTotal, in.TaxTotal)
-	total(l.grossTotal, in.TaxInclusiveTotal)
-	if in.PrepaidAmount.IsPositive() {
-		total(l.prepaid, in.PrepaidAmount)
-		total(l.amountDue, in.AmountDue)
+	addTotal := func(label string, d decimal.Decimal) {
+		v.Totals = append(v.Totals, total{pair: pair{label, money(d)}})
 	}
+	addTotal(l.netTotal, in.TaxExclusiveTotal)
+	addTotal(l.taxTotal, in.TaxTotal)
+	addTotal(l.grossTotal, in.TaxInclusiveTotal)
+	if in.PrepaidAmount.IsPositive() {
+		addTotal(l.prepaid, in.PrepaidAmount)
+		addTotal(l.amountDue, in.AmountDue)
+	}
+	v.Totals[len(v.Totals)-1].Payable = true
 
 	if marked {
 		v.Notes = append(v.Notes, reducedMark+"は軽減税率対象")

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"html"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,17 +54,39 @@ func text(t *testing.T, r *invoicepdf.Renderer, in invoicepdf.Input) string {
 
 func pdfText(t *testing.T, pdf []byte) string {
 	t.Helper()
-	bin, err := exec.LookPath("pdftotext")
+	return poppler(t, "pdftotext", pdf, "-enc", "UTF-8", "-layout", "FILE", "-")
+}
+
+// boldText renders in and returns what is set in bold, without whitespace.
+func boldText(t *testing.T, r *invoicepdf.Renderer, in invoicepdf.Input) string {
+	t.Helper()
+	pdf, err := r.Render(context.Background(), in)
 	if err != nil {
-		missing(t, "pdftotext (poppler) not found")
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, m := range regexp.MustCompile(`(?s)<b>(.*?)</b>`).FindAllStringSubmatch(poppler(t, "pdftohtml", pdf.Bytes, "-xml", "-i", "-stdout", "FILE"), -1) {
+		b.WriteString(squeeze(html.UnescapeString(m[1])))
+	}
+	return b.String()
+}
+
+// poppler runs one of Poppler's tools on pdf, whose path replaces "FILE".
+func poppler(t *testing.T, tool string, pdf []byte, args ...string) string {
+	t.Helper()
+	bin, err := exec.LookPath(tool)
+	if err != nil {
+		missing(t, tool+" (poppler) not found")
 	}
 	f := filepath.Join(t.TempDir(), "doc.pdf")
 	if err := os.WriteFile(f, pdf, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(bin, "-enc", "UTF-8", "-layout", f, "-").Output()
+	args = slices.Clone(args)
+	args[slices.Index(args, "FILE")] = f
+	out, err := exec.Command(bin, args...).Output()
 	if err != nil {
-		t.Fatalf("pdftotext: %v", err)
+		t.Fatalf("%s: %v", tool, err)
 	}
 	return string(out)
 }
@@ -268,6 +293,37 @@ func TestRenderIsDeterministic(t *testing.T) {
 		if !bytes.Contains(a.Bytes, []byte(want)) {
 			t.Errorf("PDF lacks %s", want)
 		}
+	}
+}
+
+// ADR 0019, criterion 7: the one bold total is what the buyer has to pay.
+func TestAmountToPayIsTheBoldTotal(t *testing.T) {
+	r := renderer(t)
+	for _, c := range []struct {
+		name                string
+		in                  invoicepdf.Input
+		gross, due          string
+		grossLabel, dueText string
+	}{
+		{"DE", germanInvoice(), "271,71 EUR", "171,71 EUR", "Gesamtbetrag", "Zahlbetrag"},
+		{"JP", japaneseInvoice(), "10,684円", "10,584円", "合計（税込）", "ご請求金額"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bold := boldText(t, r, c.in)
+			if !strings.Contains(bold, squeeze(c.gross)) || !strings.Contains(bold, squeeze(c.grossLabel)) {
+				t.Errorf("without a prepaid amount the total %s is not bold; bold text: %s", c.gross, bold)
+			}
+
+			c.in.PrepaidAmount = d("100")
+			c.in.AmountDue = c.in.TaxInclusiveTotal.Sub(c.in.PrepaidAmount)
+			bold = boldText(t, r, c.in)
+			if !strings.Contains(bold, squeeze(c.due)) || !strings.Contains(bold, squeeze(c.dueText)) {
+				t.Errorf("the amount due %s is not bold; bold text: %s", c.due, bold)
+			}
+			if strings.Contains(bold, squeeze(c.gross)) || strings.Contains(bold, squeeze(c.grossLabel)) {
+				t.Errorf("the total before the prepaid amount is bold too; bold text: %s", bold)
+			}
+		})
 	}
 }
 
