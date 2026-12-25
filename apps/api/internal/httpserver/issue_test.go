@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -485,7 +486,7 @@ func TestVoidInvoice(t *testing.T) {
 	wantFields(t, cn, map[string]any{
 		"document_type": "credit_note", "status": "issued", "number": "2", "preceding_invoice_id": id,
 		"customer_id": cust, "tax_inclusive_total": "1173.19", "tax_total": "183.29",
-		"note": "Voids invoice 1: Sent to the wrong customer",
+		"note": "Voids invoice 1: Sent to the wrong customer", "supply_date": "2026-10-30",
 	})
 	if !reflect.DeepEqual(cn["parties"], orig["parties"]) {
 		t.Errorf("credit note parties = %v\nwant %v", cn["parties"], orig["parties"])
@@ -607,5 +608,122 @@ func TestPostWithoutBody(t *testing.T) {
 	contracttest.ValidateResponse(t, req, resp)
 	if n := s.count(t, `select count(*) from app.invoices where tenant_id = $1`, c.TenantID); n != 0 {
 		t.Errorf("%d invoices", n)
+	}
+}
+
+// voidOK voids an invoice and returns its credit note.
+func (s dbServer) voidOK(t *testing.T, c admin.Created, id string) invoiceResp {
+	t.Helper()
+	req, resp := s.voidReq(t, c.Key, id, "Returned")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("void: %d %s; log: %s", resp.StatusCode, readAll(t, resp), s.logs)
+	}
+	contracttest.ValidateResponse(t, req, resp)
+	var got struct {
+		CreditNote invoiceResp `json:"credit_note"`
+	}
+	decodeJSON(t, resp, &got)
+	return got.CreditNote
+}
+
+const jpLine = `[{"name":"Rice","quantity":"3","unit_price":"1000","tax_rate":"8"}]`
+
+// ADR 0019, criterion 4: the date of a Japanese return invoice is the day of
+// the return. For a void that is the day of the void, not the original's
+// supply date, which the PDF prints separately.
+func TestVoidJapaneseInvoiceIsDatedOnTheDayOfTheReturn(t *testing.T) {
+	s := newDBServer(t)
+	c := s.tenant(t, "JP")
+	s.completeSeller(t, c)
+	cust := s.customerID(t, c)
+	for name, dates := range map[string]string{
+		"date":   `"supply_date":"2026-10-30"`,
+		"period": `"supply_period_start":"2026-10-01","supply_period_end":"2026-10-31"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			orig := s.issueOK(t, c, s.newInvoice(t, c, fmt.Sprintf(`{"customer_id":%q,%s,"lines":%s}`, cust, dates, jpLine))["id"].(string))
+			cn := s.voidOK(t, c, orig["id"].(string))
+			wantFields(t, cn, map[string]any{
+				"supply_date": today(t, "Asia/Tokyo").Format(time.DateOnly), "supply_period_start": nil, "supply_period_end": nil,
+				"preceding_invoice_id": orig["id"], "tax_inclusive_total": "3240",
+			})
+		})
+	}
+}
+
+// Criterion 5: a client gives the date of the return itself, as one date.
+func TestJapaneseCreditNoteNeedsTheDateOfTheReturn(t *testing.T) {
+	s := newDBServer(t)
+	c := s.tenant(t, "JP")
+	s.completeSeller(t, c)
+	id := s.issueOK(t, c, s.newInvoice(t, c, fmt.Sprintf(`{"customer_id":%q,"supply_date":"2026-10-30","lines":%s}`,
+		s.customerID(t, c), jpLine))["id"].(string))["id"].(string)
+	credit := s.newInvoice(t, c, fmt.Sprintf(`{"document_type":"credit_note","preceding_invoice_id":%q,`+
+		`"supply_period_start":"2026-11-01","supply_period_end":"2026-11-30","lines":%s}`, id, jpLine))["id"].(string)
+
+	_, resp := s.issueReq(t, c.Key, credit, uuid.NewString(), nil)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("issue without a return date: %d, want 409", resp.StatusCode)
+	}
+	wantErrorPointers(t, []byte(readAll(t, resp)), map[string]string{"/supply_date": "required"})
+
+	if req, resp := s.patchInvoice(t, c.Key, credit, `"1"`, `{"supply_date":"2026-11-15","supply_period_start":null,"supply_period_end":null}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch: %d %s", resp.StatusCode, readAll(t, resp))
+	} else {
+		contracttest.ValidateResponse(t, req, resp)
+	}
+	wantFields(t, s.issueOK(t, c, credit), map[string]any{"supply_date": "2026-11-15"})
+}
+
+// Criterion 6: a Japanese return is taxed at the original sale's rate, also
+// after that rate has ended [NTA-QA-FULL 問29], and at no other rate.
+func TestJapaneseCreditNoteUsesTheOriginalRate(t *testing.T) {
+	s := newDBServer(t)
+	// A synthetic rate that ended before today.
+	s.exec(t, `insert into app.tax_rates (jurisdiction, tax_category, rate, valid_from, valid_to)
+		values ('JP', 'S', 3, '2024-01-01', '2024-12-31') on conflict do nothing`)
+	t.Cleanup(func() {
+		_, _ = s.admin.Exec(context.Background(), `delete from app.tax_rates where jurisdiction = 'JP' and rate = 3`)
+	})
+	c := s.tenant(t, "JP")
+	s.completeSeller(t, c)
+	cust := s.customerID(t, c)
+	sale := func() string {
+		return s.issueOK(t, c, s.newInvoice(t, c, fmt.Sprintf(`{"customer_id":%q,"supply_date":"2024-06-01",`+
+			`"lines":[{"name":"Rice","quantity":"10","unit_price":"1000","tax_rate":"3"}]}`, cust))["id"].(string))["id"].(string)
+	}
+	credit := func(orig, rate string) string {
+		return fmt.Sprintf(`{"document_type":"credit_note","preceding_invoice_id":%q,"supply_date":"2026-10-30",`+
+			`"lines":[{"name":"Rice, returned","quantity":"1","unit_price":"1000","tax_rate":%q}]}`, orig, rate)
+	}
+
+	wantFields(t, s.voidOK(t, c, sale()), map[string]any{"tax_total": "300", "tax_inclusive_total": "10300"})
+
+	orig := sale()
+	id := s.newInvoice(t, c, credit(orig, "3"))["id"].(string)
+	if _, resp := s.patchInvoice(t, c.Key, id, `"1"`, `{"supply_date":"2026-11-02"}`); resp.StatusCode != http.StatusOK {
+		t.Errorf("patch the return date: %d %s", resp.StatusCode, readAll(t, resp))
+	}
+	wantFields(t, s.issueOK(t, c, id), map[string]any{"tax_total": "30", "supply_date": "2026-11-02"})
+
+	// 10% is valid on the day of the return, but not what the sale was taxed at.
+	req, resp := s.createInvoice(t, c.Key, uuid.NewString(), credit(orig, "10"))
+	wantFieldErrors(t, req, resp, map[string]string{"/lines/0/tax_rate": "rate_not_valid"})
+}
+
+// Germany is unchanged: a credit note's rates are checked on its own date.
+func TestGermanCreditNoteRatesFollowItsOwnDate(t *testing.T) {
+	s := newDBServer(t)
+	c := s.tenant(t, "DE")
+	s.completeSeller(t, c)
+	cust := s.newCustomer(t, c, fullCustomerJSON)["id"].(string)
+	id := s.issueOK(t, c, s.newInvoice(t, c, fmt.Sprintf(`{"customer_id":%q,"supply_date":"2026-10-30",`+
+		`"lines":[{"name":"Consulting","quantity":"1","unit_price":"100","tax_rate":"19"}]}`, cust))["id"].(string))["id"].(string)
+	for date, want := range map[string]int{"2026-10-30": http.StatusCreated, "2024-12-31": http.StatusUnprocessableEntity} {
+		_, resp := s.createInvoice(t, c.Key, uuid.NewString(), fmt.Sprintf(`{"document_type":"credit_note","preceding_invoice_id":%q,`+
+			`"supply_date":%q,"lines":[{"name":"Discount","quantity":"1","unit_price":"10","tax_rate":"19"}]}`, id, date))
+		if resp.StatusCode != want {
+			t.Errorf("credit note dated %s: %d, want %d", date, resp.StatusCode, want)
+		}
 	}
 }

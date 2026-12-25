@@ -55,6 +55,16 @@ type draft struct {
 	PaymentTerms      *string
 	Prepaid           decimal.Decimal
 	Lines             []draftLine
+	// Credits is the issued invoice a credit note refers to, nil for the
+	// other document types. It is set at creation and never edited.
+	Credits *uuid.UUID
+}
+
+// japaneseReturn reports whether d is a Japanese return invoice
+// (適格返還請求書). Its supply date is the date of the return; the original
+// sale's date is printed next to it (ADR 0019).
+func japaneseReturn(t store.AppTenant, d *draft) bool {
+	return t.Jurisdiction == "JP" && d.Credits != nil
 }
 
 type draftLine struct {
@@ -145,6 +155,10 @@ func (h *handlers) CreateInvoice(ctx context.Context, req api.CreateInvoiceReque
 	}
 	if in.Lines != nil {
 		d.Lines = linesFromInput(*in.Lines)
+	}
+
+	if preceding != nil && docType == api.DocumentTypeCreditNote {
+		d.Credits = &preceding.ID
 	}
 
 	// The customer: given, or the preceding invoice's, which it must equal.
@@ -505,6 +519,10 @@ func (h *handlers) seriesFor(ctx context.Context, given *uuid.UUID, errs *fieldE
 // lines are not in the request body (a PATCH of other fields), a rate that
 // the new date makes invalid is reported at the date field instead, since
 // pointers point into the request body.
+//
+// A Japanese return is taxed at the rate of the sale it returns, whatever
+// the rate is on the day of the return [NTA-QA-FULL 問29]. Its lines may use
+// only the rates of the credited invoice, which cannot change any more.
 func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rounding, d *draft, linesInBody bool, errs *fieldErrors) (invoicecalc.Result, error) {
 	minor, ok := invoicecalc.MinorUnits(t.Currency)
 	if !ok {
@@ -521,7 +539,19 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 	if err != nil {
 		return invoicecalc.Result{}, err
 	}
-	valid := map[string]bool{}
+	valid := map[string]bool{} // by category and rate, filled as lines need them
+	rateKey := func(category string, rate decimal.Decimal) string { return category + "/" + rate.String() }
+	isReturn := japaneseReturn(t, d)
+	if isReturn {
+		datePtr = "" // no date can make these rates invalid
+		original, err := queries(ctx).ListTaxBreakdowns(ctx, []string{d.Credits.String()})
+		if err != nil {
+			return invoicecalc.Result{}, fmt.Errorf("read the credited invoice's rates: %w", err)
+		}
+		for _, b := range original {
+			valid[rateKey(b.TaxCategory, b.TaxRate)] = true
+		}
+	}
 	for i, l := range d.Lines {
 		ptr := "/lines/" + strconv.Itoa(i)
 		if !l.Quantity.IsPositive() {
@@ -533,9 +563,9 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 		if l.PeriodStart != nil && l.PeriodEnd != nil && l.PeriodEnd.Before(*l.PeriodStart) {
 			errs.add(ptr+"/period_end", codeInvalidPeriod, "The line period ends before it starts.")
 		}
-		key := l.TaxCategory + "/" + l.TaxRate.String()
+		key := rateKey(l.TaxCategory, l.TaxRate)
 		ok, seen := valid[key]
-		if !seen {
+		if !seen && !isReturn {
 			ok, err = queries(ctx).RateIsValid(ctx, store.RateIsValidParams{
 				Jurisdiction: t.Jurisdiction,
 				TaxCategory:  l.TaxCategory,
@@ -549,6 +579,9 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 		}
 		if !ok {
 			detail := fmt.Sprintf("%s%% is not a %s rate on %s.", l.TaxRate, t.Jurisdiction, onDate.Format(time.DateOnly))
+			if isReturn {
+				detail = fmt.Sprintf("The credited invoice has no line at %s%%; a return is taxed at the rate of the original sale.", l.TaxRate)
+			}
 			if linesInBody {
 				errs.add(ptr+"/tax_rate", codeRateNotValid, detail)
 			} else {
@@ -669,6 +702,9 @@ func draftFromRow(inv store.AppInvoice, lines []store.AppInvoiceLine) draft {
 			UnitPrice: l.UnitPrice, PriceBaseQuantity: l.PriceBaseQuantity, TaxCategory: l.TaxCategory,
 			TaxRate: l.TaxRate, PeriodStart: l.PeriodStart, PeriodEnd: l.PeriodEnd,
 		}
+	}
+	if inv.DocumentType == "credit_note" {
+		d.Credits = inv.PrecedingInvoiceID
 	}
 	return d
 }

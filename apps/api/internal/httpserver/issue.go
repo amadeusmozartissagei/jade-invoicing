@@ -69,6 +69,18 @@ func (h *handlers) VoidInvoice(ctx context.Context, req api.VoidInvoiceRequestOb
 	// The credit note mirrors the original: same customer, series, dates,
 	// and lines. If credit notes already exist, issuing it fails with
 	// credit_exceeds_invoice and the whole void rolls back.
+	//
+	// Only in Japan is its date another one: a return invoice states the day
+	// of the return, here today, and the day of the original sale, which the
+	// PDF takes from the original [NTA-QA-FULL 問60] (ADR 0019).
+	supplyDate, periodStart, periodEnd := orig.SupplyDate, orig.SupplyPeriodStart, orig.SupplyPeriodEnd
+	if orig.Jurisdiction == "JP" {
+		today, err := tenantToday(tenantFrom(ctx).tenant)
+		if err != nil {
+			return nil, err
+		}
+		supplyDate, periodStart, periodEnd = &today, nil, nil
+	}
 	lines, err := q.ListInvoiceLines(ctx, []string{orig.ID.String()})
 	if err != nil {
 		return nil, fmt.Errorf("read lines: %w", err)
@@ -82,9 +94,9 @@ func (h *handlers) VoidInvoice(ctx context.Context, req api.VoidInvoiceRequestOb
 		PrecedingInvoiceID: &orig.ID,
 		Jurisdiction:       orig.Jurisdiction,
 		Currency:           orig.Currency,
-		SupplyDate:         orig.SupplyDate,
-		SupplyPeriodStart:  orig.SupplyPeriodStart,
-		SupplyPeriodEnd:    orig.SupplyPeriodEnd,
+		SupplyDate:         supplyDate,
+		SupplyPeriodStart:  periodStart,
+		SupplyPeriodEnd:    periodEnd,
 		BuyerReference:     orig.BuyerReference,
 		OrderReference:     orig.OrderReference,
 		Note:               &note,
@@ -248,7 +260,7 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 		}
 		partiesComplete(t, seller, buyer, &errs)
 	}
-	draftComplete(d, &errs)
+	draftComplete(t, &d, &errs)
 	rounding := taxRounding(t)
 	if opts.rounding != "" {
 		rounding = opts.rounding
@@ -391,9 +403,13 @@ func partiesComplete(t store.AppTenant, s store.AppSellerProfile, c store.AppCus
 }
 
 // draftComplete adds what the draft itself lacks: the date of supply (a date,
-// or a period with both ends) and at least one line.
-func draftComplete(d draft, errs *fieldErrors) {
-	if d.SupplyDate == nil && (d.SupplyPeriodStart == nil || d.SupplyPeriodEnd == nil) {
+// or a period with both ends) and at least one line. A Japanese return
+// invoice needs the date of the return; the NTA accepts a period only for the
+// original sale [NTA-QA-FULL 問60, 問61].
+func draftComplete(t store.AppTenant, d *draft, errs *fieldErrors) {
+	if d.SupplyDate == nil && japaneseReturn(t, d) {
+		errs.add("/supply_date", codeRequired, "The date of the return is required to issue a Japanese credit note.")
+	} else if d.SupplyDate == nil && (d.SupplyPeriodStart == nil || d.SupplyPeriodEnd == nil) {
 		errs.add("/supply_date", codeRequired, "A supply date, or a supply period with start and end, is required to issue.")
 	}
 	if len(d.Lines) == 0 {
