@@ -1,19 +1,54 @@
-// Package objstoretest connects tests to the local Supabase Storage, like
-// dbtest does for Postgres (ADR 0017, D7).
+// Package objstoretest gives tests a file store: the Supabase Storage of the
+// local stack when TEST_S3_* is set, as in CI (ADR 0017, D7), else one in
+// memory (ADR 0018).
 package objstoretest
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstore"
 )
 
-// Config reads TEST_S3_ENDPOINT, TEST_S3_REGION, TEST_S3_ACCESS_KEY_ID and
+// Config is the real Storage, for tests of what it accepts and refuses. It
+// reads TEST_S3_ENDPOINT, TEST_S3_REGION, TEST_S3_ACCESS_KEY_ID and
 // TEST_S3_SECRET_ACCESS_KEY (`supabase status` prints the local values).
 // Without them the test is skipped locally but fails in CI.
 func Config(t *testing.T) objstore.Config {
 	t.Helper()
+	cfg, ok := fromEnv()
+	if !ok {
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_S3_* is not set in CI")
+		}
+		t.Skip("TEST_S3_* not set; this test needs the real Supabase Storage and runs in CI")
+	}
+	return cfg
+}
+
+// Store returns a store for the real bucket, or one in memory when TEST_S3_*
+// is not set. In CI it is always the real one.
+func Store(t *testing.T) *objstore.Store {
+	t.Helper()
+	cfg, ok := fromEnv()
+	if !ok {
+		if os.Getenv("CI") != "" {
+			t.Fatal("TEST_S3_* is not set in CI")
+		}
+		cfg.Endpoint, cfg.AccessKeyID, cfg.SecretAccessKey = inMemory(t), "test", "test"
+	}
+	s, err := objstore.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func fromEnv() (objstore.Config, bool) {
 	cfg := objstore.Config{
 		Endpoint:        os.Getenv("TEST_S3_ENDPOINT"),
 		Region:          os.Getenv("TEST_S3_REGION"),
@@ -21,24 +56,44 @@ func Config(t *testing.T) objstore.Config {
 		SecretAccessKey: os.Getenv("TEST_S3_SECRET_ACCESS_KEY"),
 		Bucket:          objstore.InvoiceFilesBucket,
 	}
-	if cfg.Endpoint == "" || cfg.AccessKeyID == "" || cfg.SecretAccessKey == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("TEST_S3_* is not set in CI")
-		}
-		t.Skip("TEST_S3_* not set; start the local stack with Storage (apps/api/README.md)")
-	}
 	if cfg.Region == "" {
 		cfg.Region = "local"
 	}
-	return cfg
+	return cfg, cfg.Endpoint != "" && cfg.AccessKeyID != "" && cfg.SecretAccessKey != ""
 }
 
-// Store returns a store for the local bucket.
-func Store(t *testing.T) *objstore.Store {
-	t.Helper()
-	s, err := objstore.New(Config(t))
-	if err != nil {
-		t.Fatal(err)
+// inMemory serves PUT and GET of whole objects by path. It does not check
+// signatures, so it proves nothing about access.
+func inMemory(t *testing.T) string {
+	type object struct {
+		contentType string
+		body        []byte
 	}
-	return s
+	var mu sync.Mutex
+	objects := map[string]object{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case http.MethodPut:
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			objects[r.URL.Path] = object{r.Header.Get("Content-Type"), b}
+		case http.MethodGet:
+			o, ok := objects[r.URL.Path]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", o.contentType)
+			_, _ = w.Write(o.body)
+		default:
+			http.Error(w, r.Method, http.StatusNotImplemented)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
