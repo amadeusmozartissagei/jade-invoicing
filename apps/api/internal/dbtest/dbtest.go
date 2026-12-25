@@ -46,8 +46,8 @@ func AdminPool(t *testing.T) *pgxpool.Pool {
 // ROLE. That is session state, so it needs a direct connection: behind a
 // transaction pooler a later transaction can land on a server connection
 // that never ran it. The pool is larger than the API's, for the concurrency
-// tests.
-func APIPool(t *testing.T) *pgxpool.Pool {
+// tests. opts change the pool's configuration, for example to trace queries.
+func APIPool(t *testing.T, opts ...func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
 	cfg, err := db.Config(URL(t))
 	if err != nil {
@@ -57,6 +57,9 @@ func APIPool(t *testing.T) *pgxpool.Pool {
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, "set role jade_api")
 		return err
+	}
+	for _, opt := range opts {
+		opt(cfg)
 	}
 	return open(t, cfg)
 }

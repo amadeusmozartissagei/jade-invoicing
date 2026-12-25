@@ -11,8 +11,27 @@ import (
 	"github.com/google/uuid"
 )
 
-const touchAPIKey = `-- name: TouchAPIKey :exec
+const keyUseIsDue = `-- name: KeyUseIsDue :one
 
+select exists (
+  select 1 from app.api_keys
+  where id = $1
+    and (last_used_at is null or last_used_at < now() - interval '1 minute')
+)::boolean as due
+`
+
+// FindAPIKey is hand-written in api_keys.go: sqlc cannot see the columns of a
+// function that returns a table.
+// Whether TouchAPIKey has something to write. A read asks this inside its
+// snapshot and writes after it (ADR 0019).
+func (q *Queries) KeyUseIsDue(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, keyUseIsDue, id)
+	var due bool
+	err := row.Scan(&due)
+	return due, err
+}
+
+const touchAPIKey = `-- name: TouchAPIKey :exec
 update app.api_keys
 set last_used_at = now()
 where id = (
@@ -23,8 +42,6 @@ where id = (
 )
 `
 
-// FindAPIKey is hand-written in api_keys.go: sqlc cannot see the columns of a
-// function that returns a table.
 // At most one write per key per minute, so authentication does not write on
 // every request. SKIP LOCKED: if another request of the same key holds the
 // row, this one skips the touch instead of waiting for that request to end;

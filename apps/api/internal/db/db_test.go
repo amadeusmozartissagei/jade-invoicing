@@ -1,12 +1,14 @@
 package db_test
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/db"
@@ -168,5 +170,38 @@ func TestInTenantTxScopesTenant(t *testing.T) {
 	}
 	if after != nil {
 		t.Errorf("tenant after commit = %q, want null", *after)
+	}
+}
+
+// A tenant snapshot (ADR 0019) keeps showing the state it started with, and
+// refuses writes, so a GET handler cannot change anything by accident.
+func TestInTenantSnapshot(t *testing.T) {
+	ctx := t.Context()
+	admin, pool := dbtest.AdminPool(t), dbtest.APIPool(t)
+	var tenant uuid.UUID
+	if err := admin.QueryRow(ctx, `insert into app.tenants (name, jurisdiction, currency, timezone, fiscal_year_end_month)
+		values ('before', 'DE', 'EUR', 'Europe/Berlin', 12) returning id`).Scan(&tenant); err != nil {
+		t.Fatal(err)
+	}
+
+	err := db.InTenantSnapshot(ctx, pool, tenant, func(tx pgx.Tx) error {
+		for i := range 2 {
+			var name string
+			if err := tx.QueryRow(ctx, "select name from app.tenants").Scan(&name); err != nil {
+				return err
+			}
+			if name != "before" {
+				t.Errorf("read %d sees %q, want the state at the start", i+1, name)
+			}
+			if _, err := admin.Exec(ctx, "update app.tenants set name = 'after' where id = $1", tenant); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, "update app.tenants set name = 'written'")
+		return err
+	})
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != "25006" { // read_only_sql_transaction
+		t.Errorf("write in a snapshot: %v, want SQLSTATE 25006", err)
 	}
 }
