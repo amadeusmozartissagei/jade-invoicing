@@ -2,16 +2,16 @@
 # A Postgres for the API tests without Docker (ADR 0018). Needs the PostgreSQL
 # 17 binaries (Windows: scoop install postgresql17) and curl.
 #
-#   sh scripts/local-db.sh start   create it on first use, then start it
-#   sh scripts/local-db.sh reset   drop the database and apply all migrations
-#   sh scripts/local-db.sh stop
+#   bash scripts/local-db.sh start   create it on first use, then start it
+#   bash scripts/local-db.sh reset   drop the database and apply all migrations
+#   bash scripts/local-db.sh stop
 #
-# It listens on 127.0.0.1:44322, the port of the Supabase local stack, so
-# TEST_DATABASE_URL is the same for both; only one can run at a time.
+# It listens on 127.0.0.1:44322, the port of the Supabase local stack. A second
+# worktree needs its own: LOCAL_DB_PORT=44323 bash scripts/local-db.sh start
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PORT=44322
+PORT=${LOCAL_DB_PORT:-44322}
 DIR=apps/api/.bin/pg # ignored by Git
 DATA=$DIR/data
 export PGHOST=127.0.0.1 PGPORT=$PORT PGPASSWORD=postgres PGCONNECT_TIMEOUT=5
