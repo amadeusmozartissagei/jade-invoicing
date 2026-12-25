@@ -8,7 +8,7 @@ The jade-invoicing HTTP API: one Go server (ADR 0004), deployed to Vercel as the
 - The PostgreSQL 17 binaries (`initdb`, `pg_ctl`, `psql`), for the database tests. Windows: `scoop install postgresql17`
 - [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), to push migrations
 - Typst v0.15.1, for the PDF tests: `sh scripts/fetch-typst.sh` puts it in `.bin/` (ignored) after checking its SHA-256
-- `pdftotext` (Poppler), for the PDF tests, which read the rendered text back
+- `pdftotext` and `pdfdetach` (Poppler), for the PDF tests, which read the text and the attached XML back
 - `golangci-lint` v2.15.0, for linting
 - `sqlc` v1.31.1, for `go generate` (`go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1`; it builds without cgo, but the first build takes several minutes)
 
@@ -44,7 +44,7 @@ golangci-lint run ./...
 | `JADE_TYPST_BIN` | `cmd/api` | Typst binary for local runs. The Vercel build embeds the binary instead (`-tags typst_embedded`, see `vercel.json`) |
 | `TEST_DATABASE_URL` | tests | The local database as `postgres` |
 | `TEST_S3_ENDPOINT`, `TEST_S3_REGION`, `TEST_S3_ACCESS_KEY_ID`, `TEST_S3_SECRET_ACCESS_KEY` | tests in CI | The real Storage. Unset: an in-memory store. Values: `STORAGE_S3_URL`, `S3_PROTOCOL_REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET` from `supabase status -o env` |
-| `PDF_SAMPLE_DIR` | tests | When set, `internal/invoicepdf` writes sample PDFs there; CI checks them with veraPDF |
+| `PDF_SAMPLE_DIR` | tests | When set, `internal/invoicepdf` writes sample PDFs there, for the validators below |
 
 ## Creating a tenant
 
@@ -65,6 +65,17 @@ bash ../../scripts/local-db.sh reset   # after adding or changing a migration
 
 No Docker (ADR 0018). `pgmq` is the real one; `pg_cron`, `pg_net`, Vault, and the Storage table are stand-ins, and files go to an in-memory store. CI runs the same tests on the real Supabase stack. Tests that need the real thing skip locally and fail in CI if it is missing.
 
+### PDF validators
+
+```bash
+sh scripts/fetch-validators.sh        # veraPDF, Mustang, KoSIT into .bin/, about 100 MB; on Windows also a Java
+mkdir -p .bin/samples
+PDF_SAMPLE_DIR="$PWD/.bin/samples" go test ./internal/invoicepdf -run TestWrite -count=1
+sh scripts/validate-pdfs.sh .bin/samples
+```
+
+CI runs the same scripts (ADR 0021). They need Java 11 or newer, except on Windows.
+
 ## Layout
 
 | Path | What |
@@ -82,9 +93,11 @@ No Docker (ADR 0018). `pgmq` is the real one; `pg_cron`, `pg_net`, Vault, and th
 | `internal/dbtest` | Test helpers: a pool as `postgres` for setup, and one that runs as `jade_api` |
 | `internal/contracttest` | Test helper that checks responses against the contract |
 | `internal/invoicepdf` | Renders an issued document as PDF/A-3b with Typst; the template and fonts are in `assets/` (Noto Sans and Noto Sans JP, SIL OFL 1.1, licenses beside them) |
+| `internal/zugferd` | Finishes a Typst PDF with an attached CII file as a ZUGFeRD file (ADR 0021) |
 | `internal/objstore` | Supabase Storage through its S3 protocol: upload and presigned downloads (`aws-sdk-go-v2`) |
 | `internal/objstoretest`, `internal/typsttest` | Test helpers: the file store, and the Typst binary |
 | `internal/worker` | Drains the `pgmq` queues, with the `render_pdf` handler |
+| `scripts/fetch-validators.sh`, `scripts/validate-pdfs.sh` | Download the pinned PDF and e-invoice validators, and run them on the samples |
 | `scripts/fetch-typst.sh` | Downloads the pinned Typst release (Apache-2.0) and checks its SHA-256; the binary is never committed |
 
 ## Database role
