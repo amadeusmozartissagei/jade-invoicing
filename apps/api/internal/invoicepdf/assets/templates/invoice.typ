@@ -87,3 +87,17 @@
   v(6mm)
   for n in d.notes { text(n); linebreak() }
 }
+
+// ZUGFeRD: the same invoice as XML, attached to the whole document. Germany
+// requires the relationship "alternative" (ADR 0021). Typst names an attachment
+// by its path from the project root, so without the slash the name would be
+// "templates/factur-x.xml".
+#if "xml" in sys.inputs {
+  pdf.attach(
+    "/factur-x.xml",
+    read(sys.inputs.xml, encoding: none),
+    relationship: "alternative",
+    mime-type: "text/xml",
+    description: "Rechnungsdaten nach EN 16931",
+  )
+}

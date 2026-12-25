@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/zugferd"
 )
 
 // Input is an issued document with everything its PDF shows. Only fields that
@@ -61,6 +63,9 @@ type Input struct {
 	AmountDue         decimal.Decimal
 	// Preceding is the invoice a credit note or corrected invoice refers to.
 	Preceding *Reference
+	// InvoiceXML is the same document as a CII file in the EN 16931 profile.
+	// When set, it is attached and the result is a ZUGFeRD file (ADR 0021).
+	InvoiceXML []byte
 }
 
 // Party is the seller or buyer as frozen on the document.
@@ -216,7 +221,8 @@ func (r *Renderer) prepare() (root, bin string, err error) {
 	return root, bin, nil
 }
 
-// Render returns the PDF/A-3b file for in.
+// Render returns the PDF/A-3b file for in, as a ZUGFeRD file when in has the
+// invoice as XML.
 func (r *Renderer) Render(ctx context.Context, in Input) (PDF, error) {
 	v, err := buildView(in)
 	if err != nil {
@@ -255,6 +261,12 @@ func (r *Renderer) Render(ctx context.Context, in Input) (PDF, error) {
 		filepath.Join(root, "templates", "invoice.typ"),
 		"-",
 	)
+	if in.InvoiceXML != nil {
+		if err := os.WriteFile(filepath.Join(work, zugferd.FileName), in.InvoiceXML, 0o600); err != nil {
+			return PDF{}, err
+		}
+		cmd.Args = append(cmd.Args, "--input", "xml="+path.Join("/work", filepath.Base(work), zugferd.FileName))
+	}
 	cmd.Env = []string{} // no TYPST_* settings from the environment
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
@@ -262,6 +274,11 @@ func (r *Renderer) Render(ctx context.Context, in Input) (PDF, error) {
 		return PDF{}, fmt.Errorf("invoicepdf: typst: %w: %s", err, firstLine(stderr.Bytes()))
 	}
 	b := out.Bytes()
+	if in.InvoiceXML != nil {
+		if b, err = zugferd.Finish(b, in.InvoiceXML); err != nil {
+			return PDF{}, fmt.Errorf("invoicepdf: %w", err)
+		}
+	}
 	return PDF{Bytes: b, SHA256: sha256.Sum256(b)}, nil
 }
 
