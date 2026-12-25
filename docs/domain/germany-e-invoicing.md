@@ -36,7 +36,7 @@ From § 27 Abs. 38 UStG: [UStG-27]
 ## Accepted formats
 
 - **XRechnung:** the German CIUS (Core Invoice Usage Specification) of EN 16931, maintained by KoSIT on behalf of the IT-Planungsrat. Version 3.0 has been in force since 1 Feb 2024 and stays in force until at least 31 Jul 2027 (latest specification 3.0.2). XRechnung 4.0 was published as a preliminary version in September 2026, with the final release expected in early spring 2027. Syntaxes: UBL 2.1 and UN/CEFACT CII. [XRECHNUNG]
-- **ZUGFeRD:** a hybrid format from FeRD. It embeds CII XML in a PDF/A-3 file. The current version is 2.5.2 (4 Aug 2026). [ZUGFERD]
+- **ZUGFeRD:** a hybrid format from FeRD. It embeds CII XML in a PDF/A-3 file. The current version is 2.6 (December 2026), valid from 4 January 2027. How the file is built: [germany-zugferd.md](germany-zugferd.md). [ZUGFERD]
 - **ZUGFeRD from version 2.0.1 qualifies, except the MINIMUM and BASIC-WL profiles.** [BMF-2024 Rn. 25, 30], [BMF-2025, UStAE 14.1 Abs. 14]
 - Other EN 16931 formats are allowed too, for example Factur-X (France) or Peppol BIS Billing. Which allowed format to use is a civil-law matter between the parties. [BMF-2024 Rn. 26, 27]
 - A purely structured E-Rechnung needs no human-readable copy, because a viewer can render it. [BMF-2025, UStAE 14.4]
@@ -231,4 +231,4 @@ Checked on 2026-11-22. Covers the German title printed on the PDF for the three 
   - Original: https://www.bundesfinanzministerium.de/Content/DE/FAQ/e-rechnung.html (saved as PDF from the browser by the owner on 2026-11-01, 12 pages)
   - Local copy, not committed (the page carries a BMF copyright notice and is not clearly an official decree under § 5 Abs. 1 UrhG): `sources/bmf-faq-e-rechnung-2026-11-01.pdf`, SHA-256 `7e2bd7d58b28c79371821c0b64ab209c18467fcca70e5bf60a0b1ff1baa9aff0`
 - **[XRECHNUNG]** KoSIT, XRechnung: https://xeinkauf.de/xrechnung/
-- **[ZUGFERD]** FeRD, ZUGFeRD: https://www.ferd-net.de/standards/zugferd
+- **[ZUGFERD]** FeRD, ZUGFeRD: https://www.ferd-net.de/standards/zugferd (checked 2026-12-26)

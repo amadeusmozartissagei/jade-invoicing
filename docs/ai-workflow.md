@@ -334,3 +334,13 @@ The first slice run through the `mattpocock-skills` loop.
   - 83 tests that needed Docker now run on a native Postgres; 3 still need the real stack and run in CI.
   - The stand-in database has `postgres` without superuser rights, because a superuser would hide missing grants.
   - An existing guard test failed on the new `app.schema_version()`: it lists every function that runs with the owner's rights. The agent added the function to the list, since it reads no tenant data.
+
+### 2026-12-26: Slice 3, first half: the ZUGFeRD file (ADR 0021)
+
+One of several agents that worked at the same time, each in its own worktree with a written brief. The agent made the decisions; Hamza had delegated them.
+
+- **Research.** FeRD gives out the 2.6 specification only after a form with contact data. The agent did not fill it in. It used the public text of an older version and second-hand notes on 2.6, and the domain note says which claim rests on which.
+- **Spike.** Typst attaches the XML, Go appends the metadata. The three validators accepted the first complete file, so the spike's code became the package.
+- **Files that must fail paid off.** Mustang ended with "valid" and exit code 0 for two of the broken files. The check now reads the verdict of each part.
+- **Not strictly test-first.** The tests and the code of `internal/zugferd` were written together. The mutation check covers for that: 35 mutations, and three showed cases the tests lacked. Two more cannot change the result.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.

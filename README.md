@@ -19,7 +19,8 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 |---|---|
 | Customers, drafts, tax calculation, issue, void, correct | Works |
 | PDF for Germany and Japan | Works |
-| XRechnung and ZUGFeRD e-invoices | Next |
+| ZUGFeRD e-invoices | The file is built and passes veraPDF, Mustang, and KoSIT; not part of issuing yet |
+| XRechnung e-invoices | Next |
 | Webhooks | Events are recorded; delivery is not built yet |
 | Payments, API key and number series operations | In the contract, not built yet |
 | Live demo | Planned |

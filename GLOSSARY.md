@@ -108,6 +108,10 @@ _Avoid_: Archive period, TTL
 A rendered, archived file of an issued document, such as its PDF; it is never rendered again.
 _Avoid_: Attachment, export, printout
 
+**ZUGFeRD file**:
+A German document file that shows the document as a PDF and carries it as XML; the XML is the invoice for tax purposes.
+_Avoid_: Hybrid PDF, Factur-X (the French name), e-invoice (when XRechnung is meant too)
+
 **Event**:
 A record that something happened to a document (issued, voided, corrected, paid), sent to the tenant by webhook.
 _Avoid_: Notification, message, callback
