@@ -21,9 +21,11 @@ where preceding_invoice_id = @invoice_id::uuid
 -- name: CountPayments :one
 select count(*)::bigint from app.payments where invoice_id = @invoice_id;
 
--- name: SetDraftTotals :execrows
--- The totals as computed at issue, with the rounding that is then recorded.
+-- name: FinishDraft :execrows
+-- What issue computes or fills before the draft is frozen: the totals, with
+-- the rounding that is then recorded, and the buyer reference.
 update app.invoices set
+  buyer_reference     = @buyer_reference,
   line_net_total      = @line_net_total,
   tax_exclusive_total = @tax_exclusive_total,
   tax_total           = @tax_total,
