@@ -18,7 +18,7 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | Area | State |
 |---|---|
 | Customers, drafts, tax calculation, issue, void, correct | Works |
-| PDF for Germany and Japan | Works; not switched on in the live deployment yet |
+| PDF for Germany and Japan | Works |
 | XRechnung and ZUGFeRD e-invoices | Next |
 | Webhooks | Events are recorded; delivery is not built yet |
 | Payments, API key and number series operations | In the contract, not built yet |
