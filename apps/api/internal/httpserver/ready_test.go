@@ -46,6 +46,50 @@ func TestReadyQueriesDatabase(t *testing.T) {
 	}
 }
 
+// Code deployed before its migration is pushed must not look healthy
+// (ADR 0018): it happened for a month before this check existed.
+func TestReadyNeedsEveryMigration(t *testing.T) {
+	ctx := t.Context()
+	tx, err := dbtest.AdminPool(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, tc := range []struct {
+		delete, insert string
+		behind         bool
+	}{
+		{},
+		{insert: "99991231235959"},
+		{delete: db.SchemaVersion, behind: true},
+	} {
+		if _, err := tx.Exec(ctx, `savepoint s`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `delete from supabase_migrations.schema_migrations where version = $1`, tc.delete); err != nil {
+			t.Fatal(err)
+		}
+		if tc.insert != "" {
+			if _, err := tx.Exec(ctx, `insert into supabase_migrations.schema_migrations (version) values ($1)`, tc.insert); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `set local role jade_api`); err != nil {
+			t.Fatal(err)
+		}
+		err := checkSchema(ctx, tx)
+		if (err != nil) != tc.behind {
+			t.Errorf("delete %q, insert %q: err = %v, want behind = %t", tc.delete, tc.insert, err, tc.behind)
+		}
+		if tc.behind && err != nil && !strings.Contains(err.Error(), db.SchemaVersion) {
+			t.Errorf("error does not name the missing migration: %v", err)
+		}
+		if _, err := tx.Exec(ctx, `rollback to savepoint s`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestReadyWithoutDatabaseIsUnavailable(t *testing.T) {
 	var logs bytes.Buffer
 	h := New(Config{Logger: slog.New(slog.NewTextHandler(&logs, nil))})

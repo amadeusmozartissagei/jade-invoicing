@@ -601,10 +601,10 @@ func TestFindAPIKey(t *testing.T) {
 		t.Errorf("unknown prefix: err = %v, want pgx.ErrNoRows", err)
 	}
 
-	t.Run("no other function in app bypasses RLS for jade_api", func(t *testing.T) {
+	t.Run("no function in app shows jade_api another tenant's data, except find_api_key", func(t *testing.T) {
 		rows, err := admin.Query(ctx, `
 			select p.oid::regprocedure::text from pg_proc p
-			where p.pronamespace = 'app'::regnamespace and p.prosecdef and has_function_privilege('jade_api', p.oid, 'execute')`)
+			where p.pronamespace = 'app'::regnamespace and p.prosecdef and has_function_privilege('jade_api', p.oid, 'execute') order by 1`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -612,8 +612,9 @@ func TestFindAPIKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(got, []string{"app.find_api_key(text)"}) {
-			t.Errorf("security definer functions jade_api can run = %v, want only app.find_api_key(text)", got)
+		// schema_version reads the list of migrations, which has no tenant data.
+		if want := []string{"app.find_api_key(text)", "app.schema_version()"}; !slices.Equal(got, want) {
+			t.Errorf("security definer functions jade_api can run = %v, want %v", got, want)
 		}
 	})
 

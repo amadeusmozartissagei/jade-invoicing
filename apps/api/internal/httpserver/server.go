@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/db"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/invoicepdf"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstore"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
@@ -67,18 +70,20 @@ func health(commit string) http.HandlerFunc {
 // variable only so a test can shorten it.
 var readyTimeout = 5 * time.Second
 
-// ready reports whether the API can reach its database: it runs one query as
+// ready reports whether the API can reach its database and the database has
+// every migration this code was built with (ADR 0018): it runs one query as
 // jade_api through the pool. The scheduled keep-alive calls it, because a
 // Supabase Free project counts user database queries, not HTTP traffic, as
-// activity (ADR 0013). It answers 503 when the pool is not configured or the
-// query fails; the cause goes to the log, not to the client.
+// activity (ADR 0013). It answers 503 when the pool is not configured, the
+// query fails, or a migration is missing; the cause goes to the log, not to
+// the client.
 func ready(log *slog.Logger, pool *pgxpool.Pool) http.HandlerFunc {
 	ok, _ := json.Marshal(map[string]string{"status": "ok", "database": "ok"})
 	down, _ := json.Marshal(map[string]string{"status": "unavailable", "database": "unavailable"})
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		if err := pingDB(r.Context(), pool); err != nil {
+		if err := checkDB(r.Context(), pool); err != nil {
 			log.Error("readiness", "request_id", RequestID(r.Context()), "error", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write(down)
@@ -90,14 +95,27 @@ func ready(log *slog.Logger, pool *pgxpool.Pool) http.HandlerFunc {
 
 var errDBNotConfigured = errors.New("database not configured: JADE_API_DATABASE_URL is not set")
 
-func pingDB(ctx context.Context, pool *pgxpool.Pool) error {
+func checkDB(ctx context.Context, pool *pgxpool.Pool) error {
 	if pool == nil {
 		return errDBNotConfigured
 	}
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
-	var one int
-	return pool.QueryRow(ctx, "select 1").Scan(&one)
+	return checkSchema(ctx, pool)
+}
+
+func checkSchema(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) error {
+	var version string
+	if err := q.QueryRow(ctx, "select app.schema_version()").Scan(&version); err != nil {
+		return err
+	}
+	// Newer is fine: migrations are pushed before the code that needs them.
+	if version < db.SchemaVersion {
+		return fmt.Errorf("the database is at migration %s, this code needs %s: run supabase db push", version, db.SchemaVersion)
+	}
+	return nil
 }
 
 // problemsForUnmatched replaces the plain-text 404 and 405 that ServeMux
