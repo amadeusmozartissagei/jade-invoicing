@@ -280,11 +280,19 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 			orig.TaxInclusiveTotal.StringFixed(minorUnits(t)), t.Currency))
 	}
 
-	if n, err := q.SetDraftTotals(ctx, store.SetDraftTotalsParams{
-		ID: id, LineNetTotal: res.LineNetTotal, TaxExclusiveTotal: res.TaxExclusiveTotal, TaxTotal: res.TaxTotal,
+	// Issue is the last moment to fill BT-10: a client can clear it on the
+	// draft, and an e-invoice needs one. What a client cleared becomes the
+	// placeholder, not the customer's default (ADR 0019).
+	buyerReference := inv.BuyerReference
+	if t.Jurisdiction == "DE" && (buyerReference == nil || *buyerReference == "") {
+		none := noBuyerReference
+		buyerReference = &none
+	}
+	if n, err := q.FinishDraft(ctx, store.FinishDraftParams{
+		ID: id, BuyerReference: buyerReference, LineNetTotal: res.LineNetTotal, TaxExclusiveTotal: res.TaxExclusiveTotal, TaxTotal: res.TaxTotal,
 		TaxInclusiveTotal: res.TaxInclusiveTotal, AmountDue: res.AmountDue,
 	}); err != nil || n != 1 {
-		return issueResult{}, fmt.Errorf("set totals: %d rows, %w", n, err)
+		return issueResult{}, fmt.Errorf("finish draft: %d rows, %w", n, err)
 	}
 	if err := q.DeleteTaxBreakdowns(ctx, id); err != nil {
 		return issueResult{}, fmt.Errorf("delete breakdowns: %w", err)

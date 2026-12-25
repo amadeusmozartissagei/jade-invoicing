@@ -40,6 +40,46 @@ func (q *Queries) CreditedTotal(ctx context.Context, invoiceID uuid.UUID) (decim
 	return credited, err
 }
 
+const finishDraft = `-- name: FinishDraft :execrows
+update app.invoices set
+  buyer_reference     = $1,
+  line_net_total      = $2,
+  tax_exclusive_total = $3,
+  tax_total           = $4,
+  tax_inclusive_total = $5,
+  amount_due          = $6
+where id = $7
+  and status = 'draft'
+`
+
+type FinishDraftParams struct {
+	BuyerReference    *string
+	LineNetTotal      decimal.Decimal
+	TaxExclusiveTotal decimal.Decimal
+	TaxTotal          decimal.Decimal
+	TaxInclusiveTotal decimal.Decimal
+	AmountDue         decimal.Decimal
+	ID                uuid.UUID
+}
+
+// What issue computes or fills before the draft is frozen: the totals, with
+// the rounding that is then recorded, and the buyer reference.
+func (q *Queries) FinishDraft(ctx context.Context, arg FinishDraftParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishDraft,
+		arg.BuyerReference,
+		arg.LineNetTotal,
+		arg.TaxExclusiveTotal,
+		arg.TaxTotal,
+		arg.TaxInclusiveTotal,
+		arg.AmountDue,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertEvent = `-- name: InsertEvent :one
 insert into app.events (tenant_id, type, subject_type, subject_id, payload)
 values (app.current_tenant_id(), $1, 'invoice', $2, ($3::text)::jsonb)
@@ -227,42 +267,6 @@ type MarkInvoiceVoidedParams struct {
 
 func (q *Queries) MarkInvoiceVoided(ctx context.Context, arg MarkInvoiceVoidedParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markInvoiceVoided, arg.VoidReason, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const setDraftTotals = `-- name: SetDraftTotals :execrows
-update app.invoices set
-  line_net_total      = $1,
-  tax_exclusive_total = $2,
-  tax_total           = $3,
-  tax_inclusive_total = $4,
-  amount_due          = $5
-where id = $6
-  and status = 'draft'
-`
-
-type SetDraftTotalsParams struct {
-	LineNetTotal      decimal.Decimal
-	TaxExclusiveTotal decimal.Decimal
-	TaxTotal          decimal.Decimal
-	TaxInclusiveTotal decimal.Decimal
-	AmountDue         decimal.Decimal
-	ID                uuid.UUID
-}
-
-// The totals as computed at issue, with the rounding that is then recorded.
-func (q *Queries) SetDraftTotals(ctx context.Context, arg SetDraftTotalsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setDraftTotals,
-		arg.LineNetTotal,
-		arg.TaxExclusiveTotal,
-		arg.TaxTotal,
-		arg.TaxInclusiveTotal,
-		arg.AmountDue,
-		arg.ID,
-	)
 	if err != nil {
 		return 0, err
 	}

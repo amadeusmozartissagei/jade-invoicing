@@ -60,6 +60,10 @@ type draft struct {
 	Credits *uuid.UUID
 }
 
+// noBuyerReference stands for "none" on a German document, which is enough
+// for VAT purposes [BMF-FAQ Q6].
+const noBuyerReference = "-"
+
 // japaneseReturn reports whether d is a Japanese return invoice
 // (適格返還請求書). Its supply date is the date of the return; the original
 // sale's date is printed next to it (ADR 0019).
@@ -180,15 +184,14 @@ func (h *handlers) CreateInvoice(ctx context.Context, req api.CreateInvoiceReque
 		case err != nil:
 			return nil, fmt.Errorf("read customer: %w", err)
 		case !in.BuyerReference.IsSpecified():
-			// BT-10 defaults to the customer's reference. In DE it then falls
-			// back to "-", which is enough for VAT purposes [BMF-FAQ Q6];
-			// Japan has no such field, so a JP draft keeps none.
+			// BT-10 defaults to the customer's reference, then in DE to the
+			// placeholder. Japan has no such field, so a JP draft keeps none.
 			switch {
 			case c.DefaultBuyerReference != nil:
 				d.BuyerReference = c.DefaultBuyerReference
 			case tr.tenant.Jurisdiction == "DE":
-				dash := "-"
-				d.BuyerReference = &dash
+				none := noBuyerReference
+				d.BuyerReference = &none
 			}
 		}
 	}

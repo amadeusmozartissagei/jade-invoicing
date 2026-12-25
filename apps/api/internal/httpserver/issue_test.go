@@ -727,3 +727,31 @@ func TestGermanCreditNoteRatesFollowItsOwnDate(t *testing.T) {
 		}
 	}
 }
+
+// Criterion 12: a German document never leaves issue without a buyer
+// reference. A cleared one becomes the placeholder, not the customer's
+// default, which the client chose not to use.
+func TestIssueFillsTheGermanBuyerReference(t *testing.T) {
+	s := newDBServer(t)
+	de, jp := s.tenant(t, "DE"), s.tenant(t, "JP")
+	s.completeSeller(t, de)
+	s.completeSeller(t, jp)
+	cust := s.newCustomer(t, de, fullCustomerJSON)["id"].(string)
+	s.exec(t, `update app.customers set default_buyer_reference = 'PO-DEFAULT' where id = $1`, cust)
+	for _, c := range []struct {
+		name, ref string
+		want      any
+	}{{"null", `null`, "-"}, {"empty", `""`, "-"}, {"given", `"PO-7"`, "PO-7"}} {
+		id := s.newInvoice(t, de, fmt.Sprintf(`{"customer_id":%q,"supply_date":"2026-10-30","lines":%s}`, cust, deLines))["id"].(string)
+		if _, resp := s.patchInvoice(t, de.Key, id, `"1"`, `{"buyer_reference":`+c.ref+`}`); resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: patch: %d %s", c.name, resp.StatusCode, readAll(t, resp))
+		}
+		if got := s.issueOK(t, de, id)["buyer_reference"]; got != c.want {
+			t.Errorf("%s: buyer_reference = %v, want %v", c.name, got, c.want)
+		}
+	}
+	id := s.newInvoice(t, jp, fmt.Sprintf(`{"customer_id":%q,"supply_date":"2026-10-30","lines":%s}`, s.customerID(t, jp), jpLine))["id"].(string)
+	if got := s.issueOK(t, jp, id)["buyer_reference"]; got != nil {
+		t.Errorf("JP: buyer_reference = %v, want null", got)
+	}
+}
