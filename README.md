@@ -1,0 +1,70 @@
+# jade-invoicing
+
+An API that issues invoices which follow Japanese and German law. The name is **JA**pan + **DE**utschland.
+
+[![CI](https://github.com/amadeusmozartissagei/jade-invoicing/actions/workflows/ci.yml/badge.svg)](https://github.com/amadeusmozartissagei/jade-invoicing/actions/workflows/ci.yml)
+
+A company calls the API to manage its customers and issue invoices to them. The API owns the parts that are easy to get wrong:
+
+- **Tax.** German VAT and Japanese consumption tax, exact decimals, rounded once per rate and invoice.
+- **Numbers.** Gapless per number series, also when many invoices are issued at once.
+- **Immutability.** An issued invoice cannot change. Corrections are new documents that point to the original.
+- **Files.** Every issued document becomes an archival PDF/A-3b.
+
+## Status
+
+Under construction, in public. The order of work is in the [roadmap](docs/roadmap.md).
+
+| Area | State |
+|---|---|
+| Customers, drafts, tax calculation, issue, void, correct | Works |
+| PDF for Germany and Japan | Works; not switched on in the live deployment yet |
+| XRechnung and ZUGFeRD e-invoices | Next |
+| Webhooks | Events are recorded; delivery is not built yet |
+| Payments, API key and number series operations | In the contract, not built yet |
+| Live demo | Planned |
+
+The [OpenAPI contract](openapi/openapi.yaml) describes 29 operations; 15 work today.
+
+## How it works
+
+```mermaid
+flowchart LR
+  client[Client company] -->|REST, API key| api[Go API on Vercel]
+  api -->|one transaction per request, row-level security| db[(Supabase Postgres)]
+  api -->|issue: document, number, event, queue message| db
+  cron[pg_cron] -->|when the queue has work| drain[Drain endpoint, same Go API]
+  drain -->|render with Typst| files[(Supabase Storage)]
+  client -->|signed download URL| files
+```
+
+Some decisions worth reading:
+
+- The database enforces the rules too. Triggers refuse changes to issued documents, and row-level security separates tenants even if the Go code forgets to ([ADR 0007](docs/adr/0007-data-model-invariants-in-postgres.md)).
+- Issuing is one transaction: totals, number, event, and queue message commit together or not at all ([ADR 0016](docs/adr/0016-issue-void-correct-and-outbox.md)).
+- The tax engine is a pure function, tested against an independent implementation ([ADR 0015](docs/adr/0015-invoice-drafts-and-tax-engine.md)).
+- Everything runs on free tiers, which shaped the background jobs ([ADR 0003](docs/adr/0003-background-jobs-on-free-tier.md)).
+
+All decisions are in [`docs/adr`](docs/adr). Every legal rule in the code has a source in [`docs/domain`](docs/domain).
+
+## Run it
+
+Needs Go 1.27.5 and the PostgreSQL 17 binaries. No Docker.
+
+```bash
+bash scripts/local-db.sh start   # creates a local database and applies the migrations
+cd apps/api
+sh scripts/fetch-typst.sh        # the PDF renderer, checked against its SHA-256
+export TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:44322/postgres
+go test ./...
+```
+
+More commands are in [`apps/api/README.md`](apps/api/README.md).
+
+## Built with an AI coding agent
+
+Hamza Pratama decides and reviews; an AI coding agent writes most of the code. [`docs/ai-workflow.md`](docs/ai-workflow.md) records who decided what, what went wrong, and how it was checked.
+
+## License
+
+[MIT](LICENSE). All data in this repository is synthetic. This is a portfolio project, not legal or tax advice.

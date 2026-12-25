@@ -320,3 +320,17 @@ The first slice run through the `mattpocock-skills` loop.
 
   All were fixed and checked again. The fixes are listed in ADR 0017's consequences.
 - **Not done here.** Pushing the migration, the S3 keys, the Vercel env vars, and the Vault secrets. They need Hamza's accounts and go through a `wizard` script. Nothing is committed yet.
+
+### 2026-12-26: Evaluation, new roadmap, and slice 0 (ADR 0018)
+
+- **What Hamza asked for.** Check the plan against the code, research what users of such a system need today, have the plan challenged by two other models, then build it without asking for approval at each step. He also wanted Docker gone from his machine.
+- **Evaluation.** The agent compared every document with the code, the live API, and the production database ([evaluation](research/2026-12-26-project-evaluation.md)). The largest find was its own earlier mistake: ADR 0017 said that render messages wait in the production queue, but the migration that creates the queue had never been pushed.
+- **The debate.** GPT Astra 6.3 and Gemini Helium got the same brief, read-only access, and no view of each other's answer.
+  - Both rejected the order in the agent's draft (tax categories before webhooks) and the multi-page dashboard. The agent changed both.
+  - Astra found that a voided Japanese invoice prints the wrong return date and that `GET` can mix two versions of a draft. Both found that the drain counts messages it never started. The agent confirmed each in the code before putting it in the roadmap.
+  - One finding was rejected: Helium called an invoice with nothing left to pay being `paid` a defect.
+  - In the second round both agreed to the merged roadmap.
+- **Slice 0.**
+  - 83 tests that needed Docker now run on a native Postgres; 3 still need the real stack and run in CI.
+  - The stand-in database has `postgres` without superuser rights, because a superuser would hide missing grants.
+  - An existing guard test failed on the new `app.schema_version()`: it lists every function that runs with the owner's rights. The agent added the function to the list, since it reads no tenant data.
