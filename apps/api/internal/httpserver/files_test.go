@@ -442,3 +442,35 @@ func TestScheduledDrainRequest(t *testing.T) {
 		t.Error("called with an empty queue")
 	}
 }
+
+// Tests for ADR 0019. "Criterion n" below refers to the list there.
+
+// Criterion 1: reading a message counts as an attempt, so a drain reads only
+// what it starts. Under slow renders the other messages keep all attempts.
+func TestDrainCountsOnlyWhatItStarts(t *testing.T) {
+	s := newFileServer(t, "")
+	for range 3 {
+		s.exec(t, `select pgmq.send('render_pdf', '{}')`)
+	}
+	d := worker.Drainer{
+		Pool: s.admin, Log: slog.New(slog.DiscardHandler), Budget: 100 * time.Millisecond, MessageTimeout: time.Second,
+		Queues: []worker.Queue{{
+			Name: worker.RenderQueue, MaxAttempts: 5, Visibility: time.Minute,
+			Handle: func(context.Context, worker.Message) error {
+				time.Sleep(150 * time.Millisecond) // one message uses up the budget
+				return nil
+			},
+		}},
+	}
+	report, err := d.Drain(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := report["render_pdf"]; r.Done != 1 {
+		t.Errorf("report = %+v, want 1 done", r)
+	}
+	if n := s.count(t, `select count(*) from pgmq.q_render_pdf where read_ct = 0`); n != 2 {
+		t.Errorf("%d messages never read, want 2", n)
+	}
+	s.exec(t, `select pgmq.purge_queue('render_pdf')`)
+}

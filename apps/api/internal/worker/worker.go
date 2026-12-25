@@ -1,20 +1,23 @@
 // Package worker drains the pgmq queues that pg_cron asks the API to work
 // through (ADR 0003, ADR 0017).
 //
-// A drain reads each queue in small batches, hands every message to the
-// queue's handler, and archives it once the handler succeeds. A failed
-// message becomes visible again after the visibility timeout; after its last
-// attempt (counted by pgmq's read_ct) it is archived and logged, so one bad
-// message never blocks a queue for good.
+// A drain reads one message at a time, hands it to the queue's handler, and
+// archives it once the handler succeeds. A failed message becomes visible
+// again after the visibility timeout; after its last attempt it is archived
+// and logged, so one bad message never blocks a queue for good. pgmq counts
+// attempts when a message is read (read_ct), so a drain never reads a message
+// it does not start (ADR 0019).
 package worker
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -59,8 +62,6 @@ type Drainer struct {
 	MessageTimeout time.Duration
 }
 
-const batchSize = 5
-
 // Drain works through every queue until it is empty or the budget is spent,
 // and reports per queue. It returns an error only when a queue cannot be read
 // or a message cannot be archived; handler failures are counted, not
@@ -73,23 +74,15 @@ func (d *Drainer) Drain(ctx context.Context) (map[string]Counts, error) {
 		// The visibility timeout outlasts a drain, so a message failed in
 		// this drain is not read again before the next one.
 		for time.Now().Before(deadline) {
-			msgs, err := d.read(ctx, q)
+			m, err := d.read(ctx, q)
 			if err != nil {
 				return report, err
 			}
-			if len(msgs) == 0 {
+			if m == nil {
 				break
 			}
-			for _, m := range msgs {
-				// A message read but not started becomes visible again
-				// after its visibility timeout; its read counts as an
-				// attempt, which the limit below allows for.
-				if !time.Now().Before(deadline) {
-					break
-				}
-				if err := d.handle(ctx, q, m, &c); err != nil {
-					return report, err
-				}
+			if err := d.handle(ctx, q, *m, &c); err != nil {
+				return report, err
 			}
 		}
 		report[q.Name] = c
@@ -122,24 +115,20 @@ func (d *Drainer) handle(ctx context.Context, q Queue, m Message, c *Counts) err
 	return d.archive(ctx, q, m)
 }
 
-func (d *Drainer) read(ctx context.Context, q Queue) ([]Message, error) {
-	rows, err := d.Pool.Query(ctx, `select msg_id, read_ct, message::text from pgmq.read($1, $2, $3)`,
-		q.Name, int32(q.Visibility/time.Second), int32(batchSize)) //nolint:gosec // G115: seconds of a fixed timeout
+// read takes the next visible message, or nil when there is none.
+func (d *Drainer) read(ctx context.Context, q Queue) (*Message, error) {
+	var m Message
+	var body string
+	err := d.Pool.QueryRow(ctx, `select msg_id, read_ct, message::text from pgmq.read($1, $2, 1)`,
+		q.Name, int32(q.Visibility/time.Second)).Scan(&m.ID, &m.Attempt, &body) //nolint:gosec // G115: seconds of a fixed timeout
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", q.Name, err)
 	}
-	defer rows.Close()
-	var out []Message
-	for rows.Next() {
-		var m Message
-		var body string
-		if err := rows.Scan(&m.ID, &m.Attempt, &body); err != nil {
-			return nil, fmt.Errorf("read %s: %w", q.Name, err)
-		}
-		m.Body = json.RawMessage(body)
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	m.Body = json.RawMessage(body)
+	return &m, nil
 }
 
 func (d *Drainer) archive(ctx context.Context, q Queue, m Message) error {
