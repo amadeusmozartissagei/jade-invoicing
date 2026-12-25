@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -17,6 +18,16 @@ import (
 func TestMigrationsApplied(t *testing.T) {
 	ctx := t.Context()
 	pool := dbtest.AdminPool(t)
+
+	// scripts/local-db.sh has stand-ins instead (ADR 0018). CI has the
+	// extensions, and a stand-in there is a failure.
+	var standIns bool
+	if err := pool.QueryRow(ctx, "select obj_description(to_regnamespace('cron'), 'pg_namespace') is not distinct from 'stand-in'").Scan(&standIns); err != nil {
+		t.Fatal(err)
+	}
+	if standIns && os.Getenv("CI") == "" {
+		t.Skip("the database has stand-ins for the extensions; CI checks the real ones")
+	}
 
 	for _, ext := range []string{"pg_cron", "pg_net", "pgmq"} {
 		var installed bool
