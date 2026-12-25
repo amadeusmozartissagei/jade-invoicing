@@ -4,8 +4,9 @@ The jade-invoicing HTTP API: one Go server (ADR 0004), deployed to Vercel as the
 
 ## Requirements
 
-- Go 1.27.3 or newer (the `go` line in `go.mod`)
-- [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) and Docker Desktop, for the database and Storage tests
+- Go 1.27.5 or newer (the `go` line in `go.mod`)
+- The PostgreSQL 17 binaries (`initdb`, `pg_ctl`, `psql`), for the database tests. Windows: `scoop install postgresql17`
+- [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started), to push migrations
 - Typst v0.15.1, for the PDF tests: `sh scripts/fetch-typst.sh` puts it in `.bin/` (ignored) after checking its SHA-256
 - `pdftotext` (Poppler), for the PDF tests, which read the rendered text back
 - `golangci-lint` v2.15.0, for linting
@@ -17,7 +18,7 @@ Run from `apps/api` unless noted.
 
 ```bash
 go run ./cmd/api                      # serves on :8080 (PORT overrides)
-go test ./...                         # tests skip without TEST_DATABASE_URL, TEST_S3_*, typst, or pdftotext (and fail in CI)
+go test ./...                         # tests skip without TEST_DATABASE_URL, typst, or pdftotext (and fail in CI)
 go generate ./...                     # regenerate internal/api (oapi-codegen) and internal/store (sqlc)
 golangci-lint run ./...
 ```
@@ -25,7 +26,7 @@ golangci-lint run ./...
 ## Health checks
 
 - `GET /healthz`: the process is up, and the deployed commit. Never touches the database.
-- `GET /readyz`: runs `select 1` as `jade_api`; `200` when the database answers within 5 seconds, `503` otherwise. `.github/workflows/keep-alive.yml` calls it twice a day so the Supabase Free project does not pause (ADR 0013).
+- `GET /readyz`: asks for the schema version as `jade_api`; `200` when the database answers within 5 seconds and has every migration this build needs, `503` otherwise. The log names the missing migration. `.github/workflows/keep-alive.yml` calls it twice a day so the Supabase Free project does not pause (ADR 0013).
 
 ## Internal endpoint
 
@@ -41,8 +42,8 @@ golangci-lint run ./...
 | `JADE_DRAIN_TOKEN` | `cmd/api` | Bearer token of `/internal/queue/drain`, the same value as the Vault secret `drain_token`. Unset: the endpoint answers `401` to everyone |
 | `JADE_S3_ENDPOINT`, `JADE_S3_REGION`, `JADE_S3_ACCESS_KEY_ID`, `JADE_S3_SECRET_ACCESS_KEY` | `cmd/api` | Supabase Storage's S3 endpoint and access key (ADR 0017, P5). Unset: renders fail and stay queued; `GET /files` answers `500` once a file exists |
 | `JADE_TYPST_BIN` | `cmd/api` | Typst binary for local runs. The Vercel build embeds the binary instead (`-tags typst_embedded`, see `vercel.json`) |
-| `TEST_DATABASE_URL` | tests | The local stack as `postgres` |
-| `TEST_S3_ENDPOINT`, `TEST_S3_REGION`, `TEST_S3_ACCESS_KEY_ID`, `TEST_S3_SECRET_ACCESS_KEY` | tests | The local Storage: `STORAGE_S3_URL`, `S3_PROTOCOL_REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET` from `supabase status -o env` |
+| `TEST_DATABASE_URL` | tests | The local database as `postgres` |
+| `TEST_S3_ENDPOINT`, `TEST_S3_REGION`, `TEST_S3_ACCESS_KEY_ID`, `TEST_S3_SECRET_ACCESS_KEY` | tests in CI | The real Storage. Unset: an in-memory store. Values: `STORAGE_S3_URL`, `S3_PROTOCOL_REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET` from `supabase status -o env` |
 | `PDF_SAMPLE_DIR` | tests | When set, `internal/invoicepdf` writes sample PDFs there; CI checks them with veraPDF |
 
 ## Creating a tenant
@@ -53,13 +54,16 @@ DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:44322/postgres go run ./cm
 
 JP tenants also need `-jp-tax-rounding down|up|half_up`. The command creates the tenant, an empty seller profile, and the first API key in one transaction. It prints the key once on stdout (IDs go to stderr), and only the key's SHA-256 is stored. Use synthetic names only. `go run ./cmd/admin create-tenant -h` lists the other flags.
 
-Tests against the local stack: start Postgres, Storage, and Kong only, from the repository root (ADR 0017, D7):
+## Tests
 
 ```bash
-supabase start -x gotrue,realtime,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+bash ../../scripts/local-db.sh start   # first use: creates the database and applies the migrations
+export TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:44322/postgres
+go test ./...
+bash ../../scripts/local-db.sh reset   # after adding or changing a migration
 ```
 
-Then, in `apps/api`, set `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:44322/postgres` and the four `TEST_S3_*` variables from `supabase status -o env`, and run `go test ./...`. `supabase db start` alone still runs the database tests; the Storage tests then skip.
+No Docker (ADR 0018). `pgmq` is the real one; `pg_cron`, `pg_net`, Vault, and the Storage table are stand-ins, and files go to an in-memory store. CI runs the same tests on the real Supabase stack. Tests that need the real thing skip locally and fail in CI if it is missing.
 
 ## Layout
 
@@ -79,7 +83,7 @@ Then, in `apps/api`, set `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0
 | `internal/contracttest` | Test helper that checks responses against the contract |
 | `internal/invoicepdf` | Renders an issued document as PDF/A-3b with Typst; the template and fonts are in `assets/` (Noto Sans and Noto Sans JP, SIL OFL 1.1, licenses beside them) |
 | `internal/objstore` | Supabase Storage through its S3 protocol: upload and presigned downloads (`aws-sdk-go-v2`) |
-| `internal/objstoretest`, `internal/typsttest` | Test helpers: the local Storage, and the Typst binary |
+| `internal/objstoretest`, `internal/typsttest` | Test helpers: the file store, and the Typst binary |
 | `internal/worker` | Drains the `pgmq` queues, with the `render_pdf` handler |
 | `scripts/fetch-typst.sh` | Downloads the pinned Typst release (Apache-2.0) and checks its SHA-256; the binary is never committed |
 
@@ -87,4 +91,4 @@ Then, in `apps/api`, set `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0
 
 The API connects as `jade_api`, which owns nothing and is under row-level security (ADR 0007, ADR 0011). The migrations create it without a password, so no secret is in the repository. On a Supabase project, after `supabase db push`, set the password once as `postgres` with `psql`'s `\password jade_api` (it prompts, and sends only a hash), or send a SCRAM verifier you computed yourself, store it with the deployment's other secrets (locally `JADE_API_DATABASE_URL` in the ignored `.env.local`), and connect through the transaction pooler (port 6543) with the user name `jade_api.<project_ref>`.
 
-Tests never log in as `jade_api`: they connect as `postgres` and run `SET ROLE jade_api`, which needs a direct connection such as the local stack's.
+Tests never log in as `jade_api`: they connect as `postgres` and run `SET ROLE jade_api`, which needs a direct connection such as the local database's.

@@ -1,6 +1,6 @@
 # 0010. API skeleton tooling: Go 1.27, libopenapi-validator, golangci-lint, and CI with a real Postgres
 
-- **Status:** Accepted
+- **Status:** Accepted. The Go version and the local database are superseded by [ADR 0018](0018-work-without-docker.md)
 - **Date:** 2026-11-02
 - **Decided by:** Hamza Pratama (owner), with research and spikes by the AI coding agent
 
