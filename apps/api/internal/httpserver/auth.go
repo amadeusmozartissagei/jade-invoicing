@@ -82,6 +82,11 @@ func queries(ctx context.Context) *store.Queries {
 //     use at most once a minute, and call next with a buffered writer.
 //  4. Commit if the response is below 400, roll back otherwise, and only then
 //     send it. A failed commit becomes a 500 instead of a false success.
+//
+// A GET runs in db.InTenantSnapshot instead, so all its queries see one
+// state. The key's use is then recorded after it, in a transaction of its
+// own: inside the snapshot it would fail with a serialization error whenever
+// another request of the same key recorded its use first (ADR 0019).
 func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,8 +121,15 @@ func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.
 				return
 			}
 
+			read := r.Method == http.MethodGet || r.Method == http.MethodHead
+			inTx := db.InTenantTx
+			if read {
+				inTx = db.InTenantSnapshot
+			}
+			useIsDue := false
+
 			buf := newBufferWriter()
-			err = db.InTenantTx(ctx, pool, key.TenantID, func(tx pgx.Tx) error {
+			err = inTx(ctx, pool, key.TenantID, func(tx pgx.Tx) error {
 				q := store.New(tx)
 				tenant, err := q.GetCurrentTenant(ctx)
 				if err != nil {
@@ -127,7 +139,12 @@ func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.
 					problem.Write(buf, problem.New(problem.Forbidden, id, "The tenant is suspended."))
 					return errRollback
 				}
-				if err := q.TouchAPIKey(ctx, key.ID); err != nil {
+				if read {
+					useIsDue, err = q.KeyUseIsDue(ctx, key.ID)
+				} else {
+					err = q.TouchAPIKey(ctx, key.ID)
+				}
+				if err != nil {
 					return fmt.Errorf("record key use: %w", err)
 				}
 				tr := tenantRequest{tx: tx, tenant: tenant, keyID: key.ID}
@@ -141,6 +158,14 @@ func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.
 				log.Error("tenant transaction", "request_id", id, "error", err)
 				problem.Write(w, problem.New(problem.Internal, id, ""))
 				return
+			}
+			if useIsDue && err == nil {
+				// The answer is complete, so a failure here is only logged.
+				if err := db.InTenantTx(ctx, pool, key.TenantID, func(tx pgx.Tx) error {
+					return store.New(tx).TouchAPIKey(ctx, key.ID)
+				}); err != nil {
+					log.Error("record key use", "request_id", id, "error", err)
+				}
 			}
 			buf.flushTo(w)
 		})

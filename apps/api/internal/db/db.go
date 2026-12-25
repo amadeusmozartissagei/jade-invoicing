@@ -72,9 +72,21 @@ func OpenConfig(ctx context.Context, cfg *pgxpool.Config) (*pgxpool.Pool, error)
 // returns nil. The tenant is set with set_config(..., true), which lasts only
 // until the transaction ends, so it is safe behind the transaction pooler; the
 // RLS policies read it through app.current_tenant_id(). Every query on tenant
-// data goes through here.
+// data goes through here or InTenantSnapshot.
 func InTenantTx(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, fn func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+	return inTenantTx(ctx, pool, tenantID, pgx.TxOptions{}, fn)
+}
+
+// InTenantSnapshot is InTenantTx for reading: every query of fn sees the
+// database as it was at the first one, so a document and its lines always
+// belong together (ADR 0019). The transaction refuses writes. A read-only
+// one cannot fail with a serialization error, so there is nothing to retry.
+func InTenantSnapshot(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, fn func(pgx.Tx) error) error {
+	return inTenantTx(ctx, pool, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
+func inTenantTx(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "select set_config('app.tenant_id', $1, true)", tenantID.String()); err != nil {
 			return fmt.Errorf("set tenant: %w", err)
 		}
