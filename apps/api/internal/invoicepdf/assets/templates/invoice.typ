@@ -76,8 +76,8 @@
     align: (left, right),
     stroke: none,
     inset: (x: 4pt, y: 3pt),
-    ..d.totals.enumerate().map(((i, t)) => {
-      let w = if i == 2 { "bold" } else { "regular" }
+    ..d.totals.map(t => {
+      let w = if t.payable { "bold" } else { "regular" }
       (text(weight: w, t.label), text(weight: w, t.value))
     }).flatten(),
   )
