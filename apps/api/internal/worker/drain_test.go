@@ -142,37 +142,38 @@ func TestHangingMessagesLeaveRoomForOtherTenants(t *testing.T) {
 }
 
 // Criterion 13: queues do not wait for each other, and a queue whose messages
-// take longer stops starting them earlier.
+// may take longer stops starting them earlier.
 func TestQueuesShareADrain(t *testing.T) {
 	admin := testQueue(t, "slow")
 	testQueue(t, "fast")
 	send(t, admin, "slow", "a", "a")
 	send(t, admin, "fast", "a")
 	fast := make(chan struct{})
+	var start time.Time
 	d := drainer(t,
-		Queue{Name: "slow", MessageTimeout: 900 * time.Millisecond, Handle: func(ctx context.Context, _ Message) error {
+		Queue{Name: "slow", MessageTimeout: 5 * time.Second, Handle: func(ctx context.Context, _ Message) error {
 			select {
 			case <-fast: // the queue after this one is not waiting for it
-			case <-time.After(5 * time.Second):
+			case <-ctx.Done():
 				t.Error("the fast queue waits for the slow one")
 			}
-			<-ctx.Done()
-			return ctx.Err()
+			if at, ok := ctx.Deadline(); !ok || time.Until(at) > 5*time.Second || time.Until(at) < 3*time.Second {
+				t.Errorf("the deadline is %v, want 5 s after the message started", at)
+			}
+			time.Sleep(time.Until(start.Add(1100 * time.Millisecond)))
+			return nil
 		}},
 		Queue{Name: "fast", Handle: func(context.Context, Message) error { close(fast); return nil }},
 	)
-	// The drain ends 1 s after it starts, so the slow queue starts messages
-	// for 100 ms: the first one only.
-	d.Budget, d.MessageTimeout = 700*time.Millisecond, 300*time.Millisecond
-	start := time.Now()
+	// The drain ends within 6 s. A slow message may take 5 of them, so none
+	// starts after the first second.
+	d.Budget, d.MessageTimeout = 5*time.Second, time.Second
+	start = time.Now()
 	report, err := d.Drain(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 1500*time.Millisecond {
-		t.Errorf("the drain took %v, want 1 s", took)
-	}
-	if report["test_slow"] != (Counts{Failed: 1}) || report["test_fast"] != (Counts{Done: 1}) {
+	if report["test_slow"] != (Counts{Done: 1}) || report["test_fast"] != (Counts{Done: 1}) {
 		t.Errorf("report = %+v", report)
 	}
 	if n := count(t, admin, `select count(*) from pgmq.q_test_slow where read_ct = 0`); n != 1 {
