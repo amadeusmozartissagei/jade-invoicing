@@ -45,6 +45,7 @@ func fillTenant(t *testing.T, api *pgxpool.Pool, ten tenant) {
 				[]any{ten.ID, randomHex(t, 6), make([]byte, 32)}, nil},
 			{`insert into app.invoice_files (tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256)
 			  values ($1, $2, 'pdf', 'test/invoice.pdf', 'application/pdf', 1, $3)`, []any{ten.ID, invoice, make([]byte, 32)}, nil},
+			{"insert into app.invoice_file_jobs (tenant_id, invoice_id, kind) values ($1, $2, 'xrechnung')", []any{ten.ID, invoice}, nil},
 			{"insert into app.payments (tenant_id, invoice_id, amount, paid_on) values ($1, $2, 1, $3)", []any{ten.ID, invoice, issueDay}, nil},
 			{`insert into app.idempotency_keys (tenant_id, key, method, path, request_hash, response_status, response_body, expires_at)
 			  values ($1, $2, 'POST', '/v1/customers', $3, 201, $4, now() + interval '1 day')`,

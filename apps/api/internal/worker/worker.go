@@ -38,6 +38,10 @@ type Queue struct {
 	Name        string
 	Handle      Handler
 	MaxAttempts int32
+	// GivenUp records that the queue stopped trying a message, before the
+	// message is archived. When it fails, the message stays in the queue and
+	// comes back, so no failure is lost. Nil records nothing.
+	GivenUp Handler
 	// Visibility is how long a read message stays hidden from other reads;
 	// it must be longer than Drainer.Budget plus one message's work.
 	Visibility time.Duration
@@ -63,9 +67,9 @@ type Drainer struct {
 }
 
 // Drain works through every queue until it is empty or the budget is spent,
-// and reports per queue. It returns an error only when a queue cannot be read
-// or a message cannot be archived; handler failures are counted, not
-// returned.
+// and reports per queue. It returns an error only when a queue cannot be
+// read, or a message cannot be given up or archived; handler failures are
+// counted, not returned.
 func (d *Drainer) Drain(ctx context.Context) (map[string]Counts, error) {
 	deadline := time.Now().Add(d.Budget)
 	report := make(map[string]Counts, len(d.Queues))
@@ -94,9 +98,7 @@ func (d *Drainer) handle(ctx context.Context, q Queue, m Message, c *Counts) err
 	// A message read more often than allowed (an attempt that crashed or
 	// timed out before it could be counted) is given up unhandled.
 	if m.Attempt > q.MaxAttempts {
-		c.GivenUp++
-		d.Log.Error("queue message given up", "queue", q.Name, "msg_id", m.ID, "attempt", m.Attempt, "error", "too many reads")
-		return d.archive(ctx, q, m)
+		return d.giveUp(ctx, q, m, errors.New("too many reads"), c)
 	}
 	hctx, cancel := context.WithTimeout(ctx, d.MessageTimeout)
 	err := q.Handle(hctx, m)
@@ -110,8 +112,17 @@ func (d *Drainer) handle(ctx context.Context, q Queue, m Message, c *Counts) err
 		d.Log.Warn("queue message failed", "queue", q.Name, "msg_id", m.ID, "attempt", m.Attempt, "error", err)
 		return nil
 	}
+	return d.giveUp(ctx, q, m, err, c)
+}
+
+func (d *Drainer) giveUp(ctx context.Context, q Queue, m Message, cause error, c *Counts) error {
+	d.Log.Error("queue message given up", "queue", q.Name, "msg_id", m.ID, "attempt", m.Attempt, "error", cause)
+	if q.GivenUp != nil {
+		if err := q.GivenUp(ctx, m); err != nil {
+			return fmt.Errorf("give up %s %d: %w", q.Name, m.ID, err)
+		}
+	}
 	c.GivenUp++
-	d.Log.Error("queue message given up", "queue", q.Name, "msg_id", m.ID, "attempt", m.Attempt, "error", err)
 	return d.archive(ctx, q, m)
 }
 

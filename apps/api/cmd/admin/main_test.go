@@ -9,12 +9,17 @@ import (
 func TestRunRejectsBeforeConnecting(t *testing.T) {
 	noEnv := func(string) string { return "" }
 	cases := map[string][]string{
-		"no command":      nil,
-		"unknown command": {"delete-tenant"},
-		"unknown flag":    {"create-tenant", "-nme", "x"},
-		"extra argument":  {"create-tenant", "-name", "x", "-jurisdiction", "DE", "-timezone", "Europe/Berlin", "oops"},
-		"invalid input":   {"create-tenant", "-name", "x", "-jurisdiction", "JP", "-timezone", "Asia/Tokyo"},
-		"no database url": {"create-tenant", "-name", "x", "-jurisdiction", "DE", "-timezone", "Europe/Berlin"},
+		"no command":                nil,
+		"unknown command":           {"delete-tenant"},
+		"unknown flag":              {"create-tenant", "-nme", "x"},
+		"extra argument":            {"create-tenant", "-name", "x", "-jurisdiction", "DE", "-timezone", "Europe/Berlin", "oops"},
+		"invalid input":             {"create-tenant", "-name", "x", "-jurisdiction", "JP", "-timezone", "Asia/Tokyo"},
+		"requeue without a target":  {"requeue-files"},
+		"requeue with two targets":  {"requeue-files", "-all", "-invoice", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e"},
+		"requeue of a malformed ID": {"requeue-files", "-invoice", "42"},
+		"requeue extra argument":    {"requeue-files", "-all", "oops"},
+		"requeue without database":  {"requeue-files", "-all"},
+		"no database url":           {"create-tenant", "-name", "x", "-jurisdiction", "DE", "-timezone", "Europe/Berlin"},
 	}
 	for name, args := range cases {
 		var stdout, stderr bytes.Buffer

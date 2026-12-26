@@ -17,6 +17,7 @@ import (
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/api"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/store"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/worker"
 )
 
@@ -38,16 +39,15 @@ const (
 
 const renderAttempts = 5
 
-// enqueueRender asks for the document's PDF, in the issue transaction, so a
-// failed issue asks for nothing (ADR 0017, D1). The message holds IDs only:
-// pgmq's tables have no RLS.
-func enqueueRender(ctx context.Context, id uuid.UUID) error {
-	t := tenantFrom(ctx)
-	if _, err := t.tx.Exec(ctx, `select pgmq.send($1, jsonb_build_object('tenant_id', $2::text, 'invoice_id', $3::text))`,
-		worker.RenderQueue, t.tenant.ID.String(), id.String()); err != nil {
-		return fmt.Errorf("enqueue render: %w", err)
+// requestFile asks for one file of the document, in the issue transaction, so
+// a failed issue asks for nothing (ADR 0017, D1). The job is what GET /files
+// shows until the file exists (ADR 0019).
+func requestFile(ctx context.Context, kind string, id uuid.UUID) error {
+	if err := queries(ctx).InsertInvoiceFileJob(ctx, store.InsertInvoiceFileJobParams{InvoiceID: id, Kind: kind}); err != nil {
+		return fmt.Errorf("insert file job: %w", err)
 	}
-	return nil
+	t := tenantFrom(ctx)
+	return worker.Enqueue(ctx, t.tx, kind, t.tenant.ID, id)
 }
 
 func (h *handlers) ListInvoiceFiles(ctx context.Context, req api.ListInvoiceFilesRequestObject) (api.ListInvoiceFilesResponseObject, error) {
@@ -59,11 +59,21 @@ func (h *handlers) ListInvoiceFiles(ctx context.Context, req api.ListInvoiceFile
 	} else if err != nil {
 		return nil, fmt.Errorf("read invoice: %w", err)
 	}
+	statuses, err := q.ListInvoiceFileStatuses(ctx, req.Id)
+	if err != nil {
+		return nil, fmt.Errorf("list file statuses: %w", err)
+	}
 	rows, err := q.ListInvoiceFiles(ctx, req.Id)
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
 	}
 	out := api.ListInvoiceFiles200JSONResponse{}
+	out.Body.Statuses = make([]api.InvoiceFileState, 0, len(statuses))
+	for _, s := range statuses {
+		out.Body.Statuses = append(out.Body.Statuses, api.InvoiceFileState{
+			Kind: api.InvoiceFileKind(s.Kind), Status: api.InvoiceFileStatus(s.Status),
+		})
+	}
 	out.Body.Data = make([]api.InvoiceFile, 0, len(rows))
 	if len(rows) == 0 {
 		return out, nil
@@ -96,7 +106,7 @@ func drainHandler(cfg Config) http.Handler {
 	if cfg.Renderer != nil && cfg.Files != nil {
 		queues = append(queues, worker.Queue{
 			Name: worker.RenderQueue, Handle: worker.RenderPDF(pool, log, cfg.Renderer, cfg.Files),
-			MaxAttempts: renderAttempts, Visibility: drainVisibility,
+			GivenUp: worker.FileGivenUp(pool, worker.KindPDF), MaxAttempts: renderAttempts, Visibility: drainVisibility,
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -634,9 +634,12 @@ paths:
       operationId: listInvoiceFiles
       summary: List an invoice's files with download URLs
       description: |
-        Each file has a signed download URL that expires after a few minutes; request the list again for a
-        fresh one. The list is empty until a file has been rendered. Archived files are never regenerated;
-        `sha256` proves they are unchanged.
+        `data` lists the files that are ready. Each one has a signed download URL that expires after a few
+        minutes; request the list again for a fresh one. Archived files are never regenerated; `sha256`
+        proves they are unchanged.
+
+        `statuses` has one entry for each file the document will have, so a client can tell a file that is
+        still being made from one that needs attention. Both lists are empty for a draft (ADR 0019).
       responses:
         '200':
           description: The files
@@ -647,11 +650,14 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [data]
+                required: [data, statuses]
                 properties:
                   data:
                     type: array
                     items: {$ref: '#/components/schemas/InvoiceFile'}
+                  statuses:
+                    type: array
+                    items: {$ref: '#/components/schemas/InvoiceFileState'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1704,15 +1710,30 @@ components:
       properties:
         voided_invoice: {$ref: '#/components/schemas/Invoice'}
         credit_note: {$ref: '#/components/schemas/Invoice'}
+    InvoiceFileKind:
+      type: string
+      enum: [pdf, xrechnung, zugferd, validation_report]
+      description: Only `pdf` in phase 1
+    InvoiceFileStatus:
+      type: string
+      enum: [pending, ready, failed]
+      description: |
+        `pending`: the file is being made. `ready`: it is in `data`. `failed`: making it failed several times
+        and has stopped; the operator has to queue it again, after which it is `pending`. The document itself
+        is issued and valid in every case.
+    InvoiceFileState:
+      type: object
+      additionalProperties: false
+      required: [kind, status]
+      properties:
+        kind: {$ref: '#/components/schemas/InvoiceFileKind'}
+        status: {$ref: '#/components/schemas/InvoiceFileStatus'}
     InvoiceFile:
       type: object
       additionalProperties: false
       required: [kind, content_type, byte_size, sha256, url, url_expires_at]
       properties:
-        kind:
-          type: string
-          enum: [pdf, xrechnung, zugferd, validation_report]
-          description: Only `pdf` in phase 1
+        kind: {$ref: '#/components/schemas/InvoiceFileKind'}
         content_type: {type: string}
         byte_size: {type: integer, format: int64}
         sha256:
