@@ -832,7 +832,8 @@ type InvoiceTaxRounding string
 
 // InvoiceCreate defines model for InvoiceCreate.
 type InvoiceCreate struct {
-	// BuyerReference BT-10; defaults to the customer's `default_buyer_reference`, then `-` for DE (none for JP)
+	// BuyerReference BT-10; defaults to the customer's `default_buyer_reference`, then `-` for DE (none for JP). A
+	// German document that has none when it is issued gets `-` (ADR 0019).
 	BuyerReference nullable.Nullable[string] `json:"buyer_reference,omitempty"`
 	CustomerId     *openapi_types.UUID       `json:"customer_id,omitempty"`
 	DocumentType   *DocumentType             `json:"document_type,omitempty"`
@@ -857,7 +858,8 @@ type InvoiceCreate struct {
 	PrepaidAmount *PositiveAmount     `json:"prepaid_amount,omitempty"`
 	SeriesId      *openapi_types.UUID `json:"series_id,omitempty"`
 
-	// SupplyDate BT-72
+	// SupplyDate BT-72. On a Japanese credit note this is the date of the return or discount and is required to
+	// issue it; the date of the original sale stays on the credited invoice (ADR 0019).
 	SupplyDate nullable.Nullable[openapi_types.Date] `json:"supply_date,omitempty"`
 
 	// SupplyPeriodEnd BT-74
@@ -869,7 +871,8 @@ type InvoiceCreate struct {
 
 // InvoiceEditableFields defines model for InvoiceEditableFields.
 type InvoiceEditableFields struct {
-	// BuyerReference BT-10; defaults to the customer's `default_buyer_reference`, then `-` for DE (none for JP)
+	// BuyerReference BT-10; defaults to the customer's `default_buyer_reference`, then `-` for DE (none for JP). A
+	// German document that has none when it is issued gets `-` (ADR 0019).
 	BuyerReference nullable.Nullable[string] `json:"buyer_reference,omitempty"`
 	CustomerId     *openapi_types.UUID       `json:"customer_id,omitempty"`
 
@@ -890,7 +893,8 @@ type InvoiceEditableFields struct {
 	PrepaidAmount *PositiveAmount     `json:"prepaid_amount,omitempty"`
 	SeriesId      *openapi_types.UUID `json:"series_id,omitempty"`
 
-	// SupplyDate BT-72
+	// SupplyDate BT-72. On a Japanese credit note this is the date of the return or discount and is required to
+	// issue it; the date of the original sale stays on the credited invoice (ADR 0019).
 	SupplyDate nullable.Nullable[openapi_types.Date] `json:"supply_date,omitempty"`
 
 	// SupplyPeriodEnd BT-74

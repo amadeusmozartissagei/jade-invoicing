@@ -598,7 +598,8 @@ paths:
       description: |
         Issues a credit note for the full amount that refers to the original, and marks the original
         `voided`, in one transaction (ADR 0007, D4). Only an issued `invoice` or `corrected_invoice` can be
-        voided.
+        voided. A Japanese credit note has the day of the void as its `supply_date`, because a return invoice
+        shows the date of the return (ADR 0019); a German one keeps the original's.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1533,14 +1534,21 @@ components:
       properties:
         customer_id: {type: string, format: uuid}
         series_id: {type: string, format: uuid}
-        supply_date: {type: [string, 'null'], format: date, description: BT-72}
+        supply_date:
+          type: [string, 'null']
+          format: date
+          description: |
+            BT-72. On a Japanese credit note this is the date of the return or discount and is required to
+            issue it; the date of the original sale stays on the credited invoice (ADR 0019).
         supply_period_start: {type: [string, 'null'], format: date, description: BT-73}
         supply_period_end: {type: [string, 'null'], format: date, description: BT-74}
         due_date: {type: [string, 'null'], format: date, description: BT-9}
         buyer_reference:
           type: [string, 'null']
           maxLength: 200
-          description: BT-10; defaults to the customer's `default_buyer_reference`, then `-` for DE (none for JP)
+          description: |
+            BT-10; defaults to the customer's `default_buyer_reference`, then `-` for DE (none for JP). A
+            German document that has none when it is issued gets `-` (ADR 0019).
         order_reference: {type: [string, 'null'], maxLength: 200, description: BT-13}
         note: {type: [string, 'null'], maxLength: 2000, description: BT-22}
         payment_terms: {type: [string, 'null'], maxLength: 1000, description: BT-20}
