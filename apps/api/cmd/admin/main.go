@@ -1,15 +1,18 @@
 // Command admin runs operator tasks against the database as postgres, which
-// the API itself never connects as. In phase 1 it creates tenants:
+// the API itself never connects as. It creates tenants and queues files that
+// failed for good again:
 //
 //	DATABASE_URL=... go run ./cmd/admin create-tenant -name "Beispiel GmbH" -jurisdiction DE -timezone Europe/Berlin
+//	DATABASE_URL=... go run ./cmd/admin requeue-files -invoice 0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e
 //
 // The database URL comes from the environment only, never a flag, so the
-// password stays out of shell history. The new API key is printed once, to
+// password stays out of shell history. A new API key is printed once, to
 // stdout, and only its hash is stored. Vercel builds cmd/api only.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,14 +20,23 @@ import (
 	"time"
 	_ "time/tzdata" // validate time zones on any machine
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/admin"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/db"
 )
 
 const usage = `usage: admin create-tenant -name NAME -jurisdiction DE|JP -timezone ZONE [flags]
+       admin requeue-files -invoice ID | -all
 
-Creates a tenant, its empty seller profile, and its first API key, as postgres.
-Reads the database URL from DATABASE_URL. Prints the key once, on stdout.
+create-tenant creates a tenant, its empty seller profile, and its first API
+key. It prints the key once, on stdout.
+
+requeue-files queues files that failed for good again, of one document or of
+all, after the cause is fixed. It prints each one.
+
+Both connect as postgres with the URL in DATABASE_URL.
 `
 
 func main() {
@@ -32,16 +44,33 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	if len(args) == 0 || args[0] != "create-tenant" {
+	var command func(context.Context, *pgxpool.Pool, io.Writer, io.Writer) int
+	if len(args) == 0 {
+		args = []string{""}
+	}
+	switch args[0] {
+	case "create-tenant":
+		in, err := parseCreateTenant(args[1:], stderr)
+		if err != nil {
+			return 2
+		}
+		if err := in.Validate(time.Now()); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 2
+		}
+		command = func(ctx context.Context, pool *pgxpool.Pool, stdout, stderr io.Writer) int {
+			return createTenant(ctx, pool, in, stdout, stderr)
+		}
+	case "requeue-files":
+		invoiceID, err := parseRequeueFiles(args[1:], stderr)
+		if err != nil {
+			return 2
+		}
+		command = func(ctx context.Context, pool *pgxpool.Pool, stdout, stderr io.Writer) int {
+			return requeueFiles(ctx, pool, invoiceID, stdout, stderr)
+		}
+	default:
 		_, _ = fmt.Fprint(stderr, usage)
-		return 2
-	}
-	in, err := parseCreateTenant(args[1:], stderr)
-	if err != nil {
-		return 2
-	}
-	if err := in.Validate(time.Now()); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 
@@ -56,7 +85,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return 1
 	}
 	defer pool.Close()
+	return command(ctx, pool, stdout, stderr)
+}
 
+func createTenant(ctx context.Context, pool *pgxpool.Pool, in admin.TenantInput, stdout, stderr io.Writer) int {
 	c, err := admin.CreateTenant(ctx, pool, in)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -69,6 +101,49 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return 1
 	}
 	return 0
+}
+
+func requeueFiles(ctx context.Context, pool *pgxpool.Pool, invoiceID *uuid.UUID, stdout, stderr io.Writer) int {
+	files, err := admin.RequeueFiles(ctx, pool, invoiceID)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, f := range files {
+		_, _ = fmt.Fprintf(stdout, "%s %s\n", f.InvoiceID, f.Kind)
+	}
+	if len(files) == 0 {
+		_, _ = fmt.Fprintln(stderr, "no failed file to queue")
+		if invoiceID != nil {
+			return 1
+		}
+	}
+	return 0
+}
+
+// parseRequeueFiles returns the document to requeue, or nil for all.
+func parseRequeueFiles(args []string, stderr io.Writer) (*uuid.UUID, error) {
+	fs := flag.NewFlagSet("requeue-files", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	invoice := fs.String("invoice", "", "ID of the document whose failed files to queue again")
+	all := fs.Bool("all", false, "queue every failed file of every tenant again")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() > 0 || (*invoice != "") == *all {
+		err := errors.New("give either -invoice ID or -all, and nothing else")
+		_, _ = fmt.Fprintln(stderr, err)
+		return nil, err
+	}
+	if *all {
+		return nil, nil
+	}
+	id, err := uuid.Parse(*invoice)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "-invoice %q is not a UUID\n", *invoice)
+		return nil, err
+	}
+	return &id, nil
 }
 
 func parseCreateTenant(args []string, stderr io.Writer) (admin.TenantInput, error) {

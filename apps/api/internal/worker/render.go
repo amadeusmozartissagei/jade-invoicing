@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,22 +21,14 @@ import (
 // RenderQueue is the queue issuing a document sends to (ADR 0017, D1).
 const RenderQueue = "render_pdf"
 
-// The file this queue produces. The bucket's allowed MIME types (migration
-// 20261123120000) must include pdfType.
-const (
-	pdfKind = "pdf"
-	pdfType = "application/pdf"
-)
+// The bucket's allowed MIME types (migration 20261123120000) must include
+// pdfType.
+const pdfType = "application/pdf"
 
 // Storage keys hold the content hash, so an object is never replaced by
 // different bytes (ADR 0017, D2).
 func pdfKey(tenantID, invoiceID uuid.UUID, sha []byte) string {
 	return fmt.Sprintf("%s/%s/pdf/%s.pdf", tenantID, invoiceID, hex.EncodeToString(sha))
-}
-
-type renderMessage struct {
-	TenantID  string `json:"tenant_id"`
-	InvoiceID string `json:"invoice_id"`
 }
 
 // RenderPDF returns the handler of RenderQueue:
@@ -47,30 +38,23 @@ type renderMessage struct {
 //  2. render, outside any transaction;
 //  3. upload under the content hash;
 //  4. in a second tenant transaction, insert the invoice_files row, keeping
-//     an existing one.
+//     an existing one, and end the file's job.
 //
 // Every step is safe to repeat: the render is deterministic, so a retry
 // uploads the same bytes to the same key, and the row is inserted once.
 func RenderPDF(pool *pgxpool.Pool, log *slog.Logger, r *invoicepdf.Renderer, files *objstore.Store) Handler {
 	return func(ctx context.Context, m Message) error {
-		var msg renderMessage
-		if err := json.Unmarshal(m.Body, &msg); err != nil {
-			return fmt.Errorf("decode message: %w", err)
-		}
-		tenantID, err := uuid.Parse(msg.TenantID)
+		msg, err := parseFileMessage(m)
 		if err != nil {
-			return fmt.Errorf("tenant_id: %w", err)
+			return err
 		}
-		invoiceID, err := uuid.Parse(msg.InvoiceID)
-		if err != nil {
-			return fmt.Errorf("invoice_id: %w", err)
-		}
+		tenantID, invoiceID := msg.TenantID, msg.InvoiceID
 
 		var in invoicepdf.Input
 		done := false
 		err = db.InTenantTx(ctx, pool, tenantID, func(tx pgx.Tx) error {
 			q := store.New(tx)
-			if _, err := q.GetInvoiceFile(ctx, store.GetInvoiceFileParams{InvoiceID: invoiceID, Kind: pdfKind}); err == nil {
+			if _, err := q.GetInvoiceFile(ctx, store.GetInvoiceFileParams{InvoiceID: invoiceID, Kind: KindPDF}); err == nil {
 				done = true
 				return nil
 			} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -96,12 +80,16 @@ func RenderPDF(pool *pgxpool.Pool, log *slog.Logger, r *invoicepdf.Renderer, fil
 			return err
 		}
 		return db.InTenantTx(ctx, pool, tenantID, func(tx pgx.Tx) error {
-			_, err := store.New(tx).InsertInvoiceFile(ctx, store.InsertInvoiceFileParams{
-				InvoiceID: invoiceID, Kind: pdfKind, StoragePath: key, ContentType: pdfType,
+			q := store.New(tx)
+			_, err := q.InsertInvoiceFile(ctx, store.InsertInvoiceFileParams{
+				InvoiceID: invoiceID, Kind: KindPDF, StoragePath: key, ContentType: pdfType,
 				ByteSize: int64(len(pdf.Bytes)), Sha256: pdf.SHA256[:],
 			})
 			if err != nil {
 				return fmt.Errorf("insert invoice file: %w", err)
+			}
+			if err := q.DeleteInvoiceFileJob(ctx, store.DeleteInvoiceFileJobParams{InvoiceID: invoiceID, Kind: KindPDF}); err != nil {
+				return fmt.Errorf("end file job: %w", err)
 			}
 			return nil
 		})

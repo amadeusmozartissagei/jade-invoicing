@@ -15,6 +15,7 @@ import (
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/invoicecalc"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/store"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/worker"
 )
 
 // IssueInvoice issues a draft (data-model.md, "Invoice lifecycle"; ADR 0016).
@@ -348,7 +349,7 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 	if err := emitEvent(ctx, eventType, body); err != nil {
 		return issueResult{}, err
 	}
-	if err := enqueueRender(ctx, id); err != nil {
+	if err := requestFile(ctx, worker.KindPDF, id); err != nil {
 		return issueResult{}, err
 	}
 	if err := audit(ctx, "invoice.issue", auditInvoice, id, nil); err != nil {

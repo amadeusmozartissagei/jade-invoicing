@@ -1,7 +1,7 @@
 // Package admin holds operations that run as postgres, outside the API and
-// its row-level security: in phase 1, creating a tenant with its first API
-// key (docs/design/data-model.md, "tenants"). Self-service signup comes with
-// the dashboard.
+// its row-level security: creating a tenant with its first API key
+// (docs/design/data-model.md, "tenants") and queuing failed files again
+// (ADR 0019). Self-service signup comes with the dashboard.
 package admin
 
 import (

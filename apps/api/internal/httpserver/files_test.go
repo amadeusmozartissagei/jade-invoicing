@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,16 +105,38 @@ type fileResp struct {
 
 func (s dbServer) files(t *testing.T, key, id string) []fileResp {
 	t.Helper()
+	files, _ := s.filesAndStatuses(t, key, id)
+	return files
+}
+
+// wantStatuses checks the statuses GET /files reports, as "kind status".
+func (s dbServer) wantStatuses(t *testing.T, key, id string, want ...string) {
+	t.Helper()
+	if _, got := s.filesAndStatuses(t, key, id); !slices.Equal(got, want) {
+		t.Errorf("statuses = %q, want %q", got, want)
+	}
+}
+
+func (s dbServer) filesAndStatuses(t *testing.T, key, id string) ([]fileResp, []string) {
+	t.Helper()
 	req, resp := s.do(t, key, "GET", "/v1/invoices/"+id+"/files", "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("files: %d %s; log: %s", resp.StatusCode, readAll(t, resp), s.logs)
 	}
 	contracttest.ValidateResponse(t, req, resp)
 	var got struct {
-		Data []fileResp `json:"data"`
+		Data     []fileResp `json:"data"`
+		Statuses []struct {
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+		} `json:"statuses"`
 	}
 	decodeJSON(t, resp, &got)
-	return got.Data
+	statuses := []string{}
+	for _, x := range got.Statuses {
+		statuses = append(statuses, x.Kind+" "+x.Status)
+	}
+	return got.Data, statuses
 }
 
 func download(t *testing.T, u string) []byte {
@@ -205,6 +228,8 @@ func TestDrainRendersAndFilesListsThePDF(t *testing.T) {
 	if got := s.files(t, c.Key, draft); len(got) != 0 {
 		t.Errorf("files of a draft = %v", got)
 	}
+	s.wantStatuses(t, c.Key, id, "pdf pending")
+	s.wantStatuses(t, c.Key, draft)
 
 	report := s.drain(t)
 	if r := report["render_pdf"]; r.Done != 1 || r.Failed != 0 || r.GivenUp != 0 {
@@ -219,6 +244,7 @@ func TestDrainRendersAndFilesListsThePDF(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("files = %v", got)
 	}
+	s.wantStatuses(t, c.Key, id, "pdf ready")
 	f := got[0]
 	if f.Kind != "pdf" || f.ContentType != "application/pdf" {
 		t.Errorf("file = %+v", f)
@@ -274,6 +300,7 @@ func TestFailingRenderIsGivenUpAfterFiveAttempts(t *testing.T) {
 	s := newFileServer(t, filepath.Join(t.TempDir(), "no-typst"))
 	c, _, id := s.issuedGerman(t)
 	for i := 1; i <= 5; i++ {
+		s.wantStatuses(t, c.Key, id, "pdf pending")
 		if i > 1 {
 			// The minute of visibility timeout passes.
 			s.exec(t, `update pgmq.q_render_pdf set vt = now() where message->>'invoice_id' = $1`, id)
@@ -299,6 +326,11 @@ func TestFailingRenderIsGivenUpAfterFiveAttempts(t *testing.T) {
 	}
 	if got := s.files(t, c.Key, id); len(got) != 0 {
 		t.Errorf("files = %v", got)
+	}
+	s.wantStatuses(t, c.Key, id, "pdf failed")
+	// The cause is for the operator's log only.
+	if _, resp := s.do(t, c.Key, "GET", "/v1/invoices/"+id+"/files", ""); bytes.Contains(readAll(t, resp), []byte("typst")) {
+		t.Error("the response shows an internal error")
 	}
 }
 
@@ -388,6 +420,7 @@ func TestOverReadMessageIsGivenUpUnhandled(t *testing.T) {
 	if got := s.files(t, c.Key, id); len(got) != 0 {
 		t.Errorf("rendered on the 6th read: %v", got)
 	}
+	s.wantStatuses(t, c.Key, id, "pdf failed")
 }
 
 // D10: without Storage the render queue is not read, so its messages keep
@@ -473,4 +506,144 @@ func TestDrainCountsOnlyWhatItStarts(t *testing.T) {
 		t.Errorf("%d messages never read, want 2", n)
 	}
 	s.exec(t, `select pgmq.purge_queue('render_pdf')`)
+}
+
+// failedRender issues a German invoice whose PDF is given up.
+func (s dbServer) failedRender(t *testing.T) (c admin.Created, id string) {
+	t.Helper()
+	c, _, id = s.issuedGerman(t)
+	s.exec(t, `update pgmq.q_render_pdf set read_ct = 5 where message->>'invoice_id' = $1`, id)
+	if r := s.drain(t)["render_pdf"]; r.GivenUp != 1 {
+		t.Fatalf("drain = %+v; log: %s", r, s.logs)
+	}
+	s.wantStatuses(t, c.Key, id, "pdf failed")
+	return c, id
+}
+
+// Criterion 10: an operator queues a failed file again and gets exactly one
+// file, whatever is repeated.
+func TestRequeueFailedFile(t *testing.T) {
+	s := newFileServer(t, "")
+	c, id := s.failedRender(t)
+	other, otherID := s.failedRender(t)
+	invoice := uuid.MustParse(id)
+
+	got, err := admin.RequeueFiles(t.Context(), s.admin, &invoice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []admin.RequeuedFile{{TenantID: c.TenantID, InvoiceID: invoice, Kind: "pdf"}}; !slices.Equal(got, want) {
+		t.Errorf("requeued %v, want %v", got, want)
+	}
+	s.wantStatuses(t, c.Key, id, "pdf pending")
+	s.wantStatuses(t, other.Key, otherID, "pdf failed")
+	if n := s.count(t, `select count(*) from app.audit_log where subject_id = $1 and action = 'invoice_file.requeue'
+		and actor_type = 'system' and details = '{"kind": "pdf"}'`, id); n != 1 {
+		t.Errorf("%d audit rows, want 1", n)
+	}
+
+	// While it waits, asking again changes nothing.
+	again := func(state string) {
+		t.Helper()
+		if got, err := admin.RequeueFiles(t.Context(), s.admin, &invoice); err != nil || len(got) != 0 {
+			t.Errorf("requeue of a %s file = %v, %v; want nothing", state, got, err)
+		}
+	}
+	again("pending")
+	if n := s.renderMessages(t, id); n != 1 {
+		t.Errorf("%d messages, want 1", n)
+	}
+	if r := s.drain(t)["render_pdf"]; r.Done != 1 {
+		t.Fatalf("drain = %+v; log: %s", r, s.logs)
+	}
+	s.wantStatuses(t, c.Key, id, "pdf ready")
+	again("ready")
+	if n := s.renderMessages(t, id); n != 0 {
+		t.Errorf("%d messages for a file that exists", n)
+	}
+	if n := s.count(t, `select count(*) from app.invoice_files where invoice_id = $1`, id); n != 1 {
+		t.Errorf("%d files, want 1", n)
+	}
+	if n := s.count(t, `select count(*) from app.invoice_file_jobs where invoice_id = $1`, id); n != 0 {
+		t.Errorf("%d jobs left for a finished file", n)
+	}
+}
+
+// Criterion 10: after an outage every failed file goes back in one call.
+func TestRequeueEveryFailedFile(t *testing.T) {
+	s := newFileServer(t, "")
+	_, first := s.failedRender(t)
+	_, second := s.failedRender(t)
+	got, err := admin.RequeueFiles(t.Context(), s.admin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first, second} {
+		if !slices.ContainsFunc(got, func(f admin.RequeuedFile) bool { return f.InvoiceID.String() == id }) {
+			t.Errorf("%s was not requeued: %v", id, got)
+		}
+		if n := s.renderMessages(t, id); n != 1 {
+			t.Errorf("%s: %d messages, want 1", id, n)
+		}
+	}
+}
+
+// Criterion 9: a file that exists is never reported as failed, even when its
+// message comes back too often because archiving it failed.
+func TestExistingFileIsNeverFailed(t *testing.T) {
+	s := newFileServer(t, "")
+	c, _, id := s.issuedGerman(t)
+	s.drain(t)
+	s.exec(t, `select pgmq.send('render_pdf', jsonb_build_object('tenant_id', $1::text, 'invoice_id', $2::text))`, c.TenantID, id)
+	s.exec(t, `update pgmq.q_render_pdf set read_ct = 5`)
+	if r := s.drain(t)["render_pdf"]; r.GivenUp != 1 {
+		t.Fatalf("drain = %+v", r)
+	}
+	s.wantStatuses(t, c.Key, id, "pdf ready")
+	if n := s.count(t, `select count(*) from app.invoice_file_jobs where invoice_id = $1`, id); n != 0 {
+		t.Errorf("%d jobs for a file that exists", n)
+	}
+	// The previous version of the API makes files without ending their jobs.
+	s.exec(t, `insert into app.invoice_file_jobs (tenant_id, invoice_id, kind) values ($1, $2, 'pdf')`, c.TenantID, id)
+	s.wantStatuses(t, c.Key, id, "pdf ready")
+}
+
+// A document issued by the previous version, between the migration and the
+// deployment, has a message but no job. Its failure must still show.
+func TestFailureWithoutAJobIsRecorded(t *testing.T) {
+	s := newFileServer(t, "")
+	c, _, id := s.issuedGerman(t)
+	s.exec(t, `delete from app.invoice_file_jobs where invoice_id = $1`, id)
+	s.exec(t, `update pgmq.q_render_pdf set read_ct = 5 where message->>'invoice_id' = $1`, id)
+	s.drain(t)
+	s.wantStatuses(t, c.Key, id, "pdf failed")
+}
+
+// Criterion 9: the failure is recorded before the message leaves the queue,
+// so a file never stays pending with nothing working on it. A message that
+// names no document has nothing to record and is archived.
+func TestGivingUpRecordsTheFailureFirst(t *testing.T) {
+	s := newFileServer(t, "")
+	c, _, id := s.issuedGerman(t)
+	s.exec(t, `update pgmq.q_render_pdf set read_ct = 5`)
+	s.exec(t, `revoke insert, update on app.invoice_file_jobs from jade_api`)
+	restore := `grant insert, update (status) on app.invoice_file_jobs to jade_api`
+	t.Cleanup(func() { _, _ = s.admin.Exec(context.Background(), restore) })
+	if resp := s.drainReq(t, "Bearer "+testDrainToken); resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("drain that cannot record the failure: %d, want 500", resp.StatusCode)
+	}
+	if n := s.renderMessages(t, id); n != 1 {
+		t.Fatalf("%d messages, want 1: the failure is not recorded yet", n)
+	}
+	s.exec(t, restore)
+	s.exec(t, `update pgmq.q_render_pdf set vt = now()`)
+	s.exec(t, `select pgmq.send('render_pdf', '{"tenant_id": "not-a-uuid"}')`)
+	s.exec(t, `update pgmq.q_render_pdf set read_ct = 5 where message->>'tenant_id' = 'not-a-uuid'`)
+	if r := s.drain(t)["render_pdf"]; r.GivenUp != 2 {
+		t.Fatalf("drain = %+v; log: %s", r, s.logs)
+	}
+	s.wantStatuses(t, c.Key, id, "pdf failed")
+	if n := s.count(t, `select count(*) from pgmq.q_render_pdf`); n != 0 {
+		t.Errorf("%d messages left", n)
+	}
 }

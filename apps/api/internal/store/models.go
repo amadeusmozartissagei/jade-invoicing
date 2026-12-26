@@ -139,6 +139,15 @@ type AppInvoiceFile struct {
 	CreatedAt   time.Time
 }
 
+type AppInvoiceFileJob struct {
+	TenantID  uuid.UUID
+	InvoiceID uuid.UUID
+	Kind      string
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type AppInvoiceLine struct {
 	TenantID          uuid.UUID
 	InvoiceID         uuid.UUID

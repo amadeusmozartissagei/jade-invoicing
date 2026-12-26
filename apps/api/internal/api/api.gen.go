@@ -93,19 +93,19 @@ func (e CustomerFieldsKind) Valid() bool {
 
 // Defines values for DeliveryStatus.
 const (
-	Dead      DeliveryStatus = "dead"
-	Pending   DeliveryStatus = "pending"
-	Succeeded DeliveryStatus = "succeeded"
+	DeliveryStatusDead      DeliveryStatus = "dead"
+	DeliveryStatusPending   DeliveryStatus = "pending"
+	DeliveryStatusSucceeded DeliveryStatus = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the DeliveryStatus enum.
 func (e DeliveryStatus) Valid() bool {
 	switch e {
-	case Dead:
+	case DeliveryStatusDead:
 		return true
-	case Pending:
+	case DeliveryStatusPending:
 		return true
-	case Succeeded:
+	case DeliveryStatusSucceeded:
 		return true
 	default:
 		return false
@@ -244,6 +244,27 @@ func (e InvoiceFileKind) Valid() bool {
 	case Xrechnung:
 		return true
 	case Zugferd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InvoiceFileStatus.
+const (
+	InvoiceFileStatusFailed  InvoiceFileStatus = "failed"
+	InvoiceFileStatusPending InvoiceFileStatus = "pending"
+	InvoiceFileStatusReady   InvoiceFileStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the InvoiceFileStatus enum.
+func (e InvoiceFileStatus) Valid() bool {
+	switch e {
+	case InvoiceFileStatusFailed:
+		return true
+	case InvoiceFileStatusPending:
+		return true
+	case InvoiceFileStatusReady:
 		return true
 	default:
 		return false
@@ -897,6 +918,22 @@ type InvoiceFile struct {
 
 // InvoiceFileKind Only `pdf` in phase 1
 type InvoiceFileKind string
+
+// InvoiceFileState defines model for InvoiceFileState.
+type InvoiceFileState struct {
+	// Kind Only `pdf` in phase 1
+	Kind InvoiceFileKind `json:"kind"`
+
+	// Status `pending`: the file is being made. `ready`: it is in `data`. `failed`: making it failed several times
+	// and has stopped; the operator has to queue it again, after which it is `pending`. The document itself
+	// is issued and valid in every case.
+	Status InvoiceFileStatus `json:"status"`
+}
+
+// InvoiceFileStatus `pending`: the file is being made. `ready`: it is in `data`. `failed`: making it failed several times
+// and has stopped; the operator has to queue it again, after which it is `pending`. The document itself
+// is issued and valid in every case.
+type InvoiceFileStatus string
 
 // InvoiceLine defines model for InvoiceLine.
 type InvoiceLine struct {
@@ -5397,7 +5434,8 @@ type ListInvoiceFiles200ResponseHeaders struct {
 
 type ListInvoiceFiles200JSONResponse struct {
 	Body struct {
-		Data []InvoiceFile `json:"data"`
+		Data     []InvoiceFile      `json:"data"`
+		Statuses []InvoiceFileState `json:"statuses"`
 	}
 	Headers ListInvoiceFiles200ResponseHeaders
 }

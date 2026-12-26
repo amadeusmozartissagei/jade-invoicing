@@ -11,6 +11,41 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteInvoiceFileJob = `-- name: DeleteInvoiceFileJob :exec
+delete from app.invoice_file_jobs where invoice_id = $1 and kind = $2
+`
+
+type DeleteInvoiceFileJobParams struct {
+	InvoiceID uuid.UUID
+	Kind      string
+}
+
+func (q *Queries) DeleteInvoiceFileJob(ctx context.Context, arg DeleteInvoiceFileJobParams) error {
+	_, err := q.db.Exec(ctx, deleteInvoiceFileJob, arg.InvoiceID, arg.Kind)
+	return err
+}
+
+const failInvoiceFile = `-- name: FailInvoiceFile :exec
+insert into app.invoice_file_jobs (tenant_id, invoice_id, kind, status)
+select i.tenant_id, i.id, $1::text, 'failed'
+from app.invoices i
+where i.id = $2
+  and not exists (select 1 from app.invoice_files f where f.invoice_id = i.id and f.kind = $1::text)
+on conflict (invoice_id, kind) do update set status = 'failed'
+`
+
+type FailInvoiceFileParams struct {
+	Kind      string
+	InvoiceID uuid.UUID
+}
+
+// Inserts the job when there is none: a document issued by the version before
+// the table existed has only its message. A file that exists cannot fail.
+func (q *Queries) FailInvoiceFile(ctx context.Context, arg FailInvoiceFileParams) error {
+	_, err := q.db.Exec(ctx, failInvoiceFile, arg.Kind, arg.InvoiceID)
+	return err
+}
+
 const getInvoiceFile = `-- name: GetInvoiceFile :one
 select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at from app.invoice_files where invoice_id = $1 and kind = $2
 `
@@ -67,6 +102,61 @@ func (q *Queries) InsertInvoiceFile(ctx context.Context, arg InsertInvoiceFilePa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertInvoiceFileJob = `-- name: InsertInvoiceFileJob :exec
+insert into app.invoice_file_jobs (tenant_id, invoice_id, kind)
+values (app.current_tenant_id(), $1, $2)
+`
+
+type InsertInvoiceFileJobParams struct {
+	InvoiceID uuid.UUID
+	Kind      string
+}
+
+// One row for each file a document will have, from issue until the file
+// exists (ADR 0019).
+func (q *Queries) InsertInvoiceFileJob(ctx context.Context, arg InsertInvoiceFileJobParams) error {
+	_, err := q.db.Exec(ctx, insertInvoiceFileJob, arg.InvoiceID, arg.Kind)
+	return err
+}
+
+const listInvoiceFileStatuses = `-- name: ListInvoiceFileStatuses :many
+select f.kind, 'ready'::text as status
+from app.invoice_files f
+where f.invoice_id = $1
+union all
+select j.kind, j.status
+from app.invoice_file_jobs j
+where j.invoice_id = $1
+  and not exists (select 1 from app.invoice_files f where f.invoice_id = j.invoice_id and f.kind = j.kind)
+order by kind
+`
+
+type ListInvoiceFileStatusesRow struct {
+	Kind   string
+	Status string
+}
+
+// A file that exists is ready, whatever its job says.
+func (q *Queries) ListInvoiceFileStatuses(ctx context.Context, invoiceID uuid.UUID) ([]ListInvoiceFileStatusesRow, error) {
+	rows, err := q.db.Query(ctx, listInvoiceFileStatuses, invoiceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvoiceFileStatusesRow
+	for rows.Next() {
+		var i ListInvoiceFileStatusesRow
+		if err := rows.Scan(&i.Kind, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listInvoiceFiles = `-- name: ListInvoiceFiles :many
