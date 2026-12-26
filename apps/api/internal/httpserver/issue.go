@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/api"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/cii"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/invoicecalc"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/store"
@@ -250,16 +251,24 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 	}
 	d := draftFromRow(inv, lines)
 	var errs fieldErrors
-	var seller store.AppSellerProfile
-	var buyer store.AppCustomer
+	var parties []store.AppInvoiceParty
+	needsXRechnung := false
 	if opts.partiesOf == nil {
-		if seller, err = q.GetSellerProfile(ctx); err != nil {
+		seller, err := q.GetSellerProfile(ctx)
+		if err != nil {
 			return issueResult{}, fmt.Errorf("read seller profile: %w", err)
 		}
-		if buyer, err = q.GetCustomer(ctx, inv.CustomerID); err != nil {
+		buyer, err := q.GetCustomer(ctx, inv.CustomerID)
+		if err != nil {
 			return issueResult{}, fmt.Errorf("read customer: %w", err)
 		}
 		partiesComplete(t, seller, buyer, &errs)
+		parties = []store.AppInvoiceParty{sellerParty(seller), buyerParty(buyer)}
+		needsXRechnung = xrechnungRequired(seller, buyer)
+	} else if parties, err = q.ListInvoiceParties(ctx, []string{opts.partiesOf.String()}); err != nil {
+		// A void's credit note names the parties of the invoice it cancels,
+		// whatever changed since.
+		return issueResult{}, fmt.Errorf("read parties: %w", err)
 	}
 	draftComplete(t, &d, &errs)
 	rounding := taxRounding(t)
@@ -269,6 +278,23 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 	res, err := checkDraft(ctx, t, rounding, &d, true, &errs)
 	if err != nil {
 		return issueResult{}, err
+	}
+	// Issue is the last moment to fill BT-10: a client can clear it on the
+	// draft, and an e-invoice needs one. What a client cleared becomes the
+	// placeholder, not the customer's default (ADR 0019).
+	if t.Jurisdiction == "DE" && (inv.BuyerReference == nil || *inv.BuyerReference == "") {
+		none := noBuyerReference
+		inv.BuyerReference = &none
+	}
+	// The last moment for everything else an XRechnung needs, too: issued
+	// documents cannot change (ADR 0020).
+	makeXRechnung := false
+	if t.Jurisdiction == "DE" {
+		defects := cii.Check(cii.XRechnung, worker.Document{Invoice: inv, Lines: lines, Parties: parties}.CII())
+		makeXRechnung = len(defects) == 0
+		if needsXRechnung {
+			xrechnungErrors(defects, &errs)
+		}
 	}
 	if len(errs) > 0 {
 		p := errs.problem(ctx, problem.InvoiceIncomplete)
@@ -281,16 +307,8 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 			orig.TaxInclusiveTotal.StringFixed(minorUnits(t)), t.Currency))
 	}
 
-	// Issue is the last moment to fill BT-10: a client can clear it on the
-	// draft, and an e-invoice needs one. What a client cleared becomes the
-	// placeholder, not the customer's default (ADR 0019).
-	buyerReference := inv.BuyerReference
-	if t.Jurisdiction == "DE" && (buyerReference == nil || *buyerReference == "") {
-		none := noBuyerReference
-		buyerReference = &none
-	}
 	if n, err := q.FinishDraft(ctx, store.FinishDraftParams{
-		ID: id, BuyerReference: buyerReference, LineNetTotal: res.LineNetTotal, TaxExclusiveTotal: res.TaxExclusiveTotal, TaxTotal: res.TaxTotal,
+		ID: id, BuyerReference: inv.BuyerReference, LineNetTotal: res.LineNetTotal, TaxExclusiveTotal: res.TaxExclusiveTotal, TaxTotal: res.TaxTotal,
 		TaxInclusiveTotal: res.TaxInclusiveTotal, AmountDue: res.AmountDue,
 	}); err != nil || n != 1 {
 		return issueResult{}, fmt.Errorf("finish draft: %d rows, %w", n, err)
@@ -302,16 +320,9 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 		return issueResult{}, err
 	}
 
-	if opts.partiesOf != nil {
-		if err := copyParties(ctx, *opts.partiesOf, id); err != nil {
+	for _, p := range parties {
+		if err := insertParty(ctx, id, p); err != nil {
 			return issueResult{}, err
-		}
-	} else {
-		if err := q.InsertParty(ctx, sellerParty(id, seller)); err != nil {
-			return issueResult{}, fmt.Errorf("insert seller: %w", err)
-		}
-		if err := q.InsertParty(ctx, buyerParty(id, buyer)); err != nil {
-			return issueResult{}, fmt.Errorf("insert buyer: %w", err)
 		}
 	}
 
@@ -351,6 +362,11 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 	}
 	if err := requestFile(ctx, worker.KindPDF, id); err != nil {
 		return issueResult{}, err
+	}
+	if makeXRechnung {
+		if err := requestFile(ctx, worker.KindXRechnung, id); err != nil {
+			return issueResult{}, err
+		}
 	}
 	if err := audit(ctx, "invoice.issue", auditInvoice, id, nil); err != nil {
 		return issueResult{}, err
@@ -411,6 +427,87 @@ func partiesComplete(t store.AppTenant, s store.AppSellerProfile, c store.AppCus
 	need("/customer/country_code", c.CountryCode, "The customer's country")
 }
 
+// xrechnungRequired reports whether a German document can only be issued if it can
+// become an XRechnung (ADR 0020, X4): the case for which § 14 Abs. 2 UStG
+// demands an E-Rechnung, a supply between two businesses established in
+// Germany. The customer's country decides when nobody said where it is
+// established. A missing country counts as Germany: it has to be filled in
+// anyway, and this way the client hears of everything at once.
+func xrechnungRequired(s store.AppSellerProfile, c store.AppCustomer) bool {
+	inGermany := func(country *string) bool { return country == nil || *country == "" || *country == "DE" }
+	established := inGermany(c.CountryCode)
+	if c.EstablishedInDe != nil {
+		established = *c.EstablishedInDe
+	}
+	return inGermany(s.CountryCode) && c.Kind == string(api.CustomerKindBusiness) && established
+}
+
+// eInvoiceFields says where a client sets the business terms that cii.Check
+// can complain about. Line terms are relative to the line.
+var eInvoiceFields = map[string]struct{ pointer, name string }{
+	"BT-10":  {"/buyer_reference", "The buyer reference"},
+	"BT-20":  {"/payment_terms", "The payment terms"},
+	"BT-27":  {"/seller_profile/legal_name", "The seller's legal name"},
+	"BT-31":  {"/seller_profile/vat_id", "The seller's VAT ID or tax number"},
+	"BT-34":  {"/seller_profile/contact_email", "The seller's email"},
+	"BT-37":  {"/seller_profile/city", "The seller's city"},
+	"BT-38":  {"/seller_profile/post_code", "The seller's post code"},
+	"BT-40":  {"/seller_profile/country_code", "The seller's country"},
+	"BT-41":  {"/seller_profile/contact_name", "The seller's contact person"},
+	"BT-42":  {"/seller_profile/contact_phone", "The seller's phone number"},
+	"BT-43":  {"/seller_profile/contact_email", "The seller's email"},
+	"BT-84":  {"/seller_profile/iban", "The seller's IBAN"},
+	"BT-44":  {"/customer/name", "The customer's name"},
+	"BT-48":  {"/customer/vat_id", "The customer's VAT ID"},
+	"BT-49":  {"/customer/email", "The customer's email for invoices"},
+	"BT-52":  {"/customer/city", "The customer's city"},
+	"BT-53":  {"/customer/post_code", "The customer's post code"},
+	"BT-55":  {"/customer/country_code", "The customer's country"},
+	"BT-130": {"/unit_code", "The unit code"},
+	"BT-134": {"/period_start", "The line's period"},
+	"BT-135": {"/period_end", "The line's period"},
+	"BT-153": {"/name", "The item's name"},
+}
+
+// invalidEInvoiceValue says what is wrong with a value that is there.
+var invalidEInvoiceValue = map[string]struct{ code, detail string }{
+	"BT-20":  {codeInvalidValue, "A line that starts with # must be a Skonto term like #SKONTO#TAGE=14#PROZENT=2.00#, and come last."},
+	"BT-31":  {codeInvalidValue, "A VAT ID starts with the code of its country, such as DE."},
+	"BT-48":  {codeInvalidValue, "A VAT ID starts with the code of its country, such as DE."},
+	"BT-84":  {codeInvalidValue, "This is not a valid IBAN: its form or its check digits are wrong."},
+	"BT-130": {codeInvalidValue, "An e-invoice only takes unit codes of UN/ECE Recommendations 20 and 21."},
+	"BT-134": {codeInvalidPeriod, "The line's period must lie within the document's supply period."},
+	"BT-135": {codeInvalidPeriod, "The line's period must lie within the document's supply period."},
+}
+
+// xrechnungErrors adds the defects to errs, one per field at most: the checks
+// before this one may already have reported the same field.
+func xrechnungErrors(defects []cii.Defect, errs *fieldErrors) {
+	seen := map[string]bool{}
+	for _, e := range *errs {
+		seen[e.Pointer] = true
+	}
+	for _, d := range defects {
+		f := eInvoiceFields[d.Term]
+		if d.Line >= 0 {
+			f.pointer = fmt.Sprintf("/lines/%d%s", d.Line, f.pointer)
+		}
+		if seen[f.pointer] {
+			continue
+		}
+		seen[f.pointer] = true
+		if d.Missing {
+			errs.add(f.pointer, codeRequired, f.name+" is required to issue an e-invoice.")
+			continue
+		}
+		bad, ok := invalidEInvoiceValue[d.Term]
+		if !ok {
+			bad.code, bad.detail = codeInvalidValue, f.name+" is not valid in an e-invoice."
+		}
+		errs.add(f.pointer, bad.code, bad.detail)
+	}
+}
+
 // draftComplete adds what the draft itself lacks: the date of supply (a date,
 // or a period with both ends) and at least one line. A Japanese return
 // invoice needs the date of the return; the NTA accepts a period only for the
@@ -464,9 +561,9 @@ func calcLines(lines []draftLine) []invoicecalc.Line {
 	return in
 }
 
-func sellerParty(invoiceID uuid.UUID, s store.AppSellerProfile) store.InsertPartyParams {
-	return store.InsertPartyParams{
-		InvoiceID: invoiceID, Role: "seller", Name: s.LegalName, TradingName: s.TradingName,
+func sellerParty(s store.AppSellerProfile) store.AppInvoiceParty {
+	return store.AppInvoiceParty{
+		Role: "seller", Name: s.LegalName, TradingName: s.TradingName,
 		AddressLine1: s.AddressLine1, AddressLine2: s.AddressLine2, AddressLine3: s.AddressLine3,
 		City: s.City, PostCode: s.PostCode, CountrySubdivision: s.CountrySubdivision, CountryCode: s.CountryCode,
 		VatID: s.VatID, TaxNumber: s.TaxNumber, JpRegistrationNumber: s.JpRegistrationNumber,
@@ -475,35 +572,26 @@ func sellerParty(invoiceID uuid.UUID, s store.AppSellerProfile) store.InsertPart
 	}
 }
 
-func buyerParty(invoiceID uuid.UUID, c store.AppCustomer) store.InsertPartyParams {
-	return store.InsertPartyParams{
-		InvoiceID: invoiceID, Role: "buyer", Name: &c.Name, TradingName: c.TradingName,
+func buyerParty(c store.AppCustomer) store.AppInvoiceParty {
+	return store.AppInvoiceParty{
+		Role: "buyer", Name: &c.Name, TradingName: c.TradingName,
 		AddressLine1: c.AddressLine1, AddressLine2: c.AddressLine2, AddressLine3: c.AddressLine3,
 		City: c.City, PostCode: c.PostCode, CountrySubdivision: c.CountrySubdivision, CountryCode: c.CountryCode,
 		VatID: c.VatID, LegalRegistrationID: c.LegalRegistrationID,
-		ContactName: c.ContactName, ContactPhone: c.ContactPhone, ContactEmail: c.ContactEmail,
+		ContactName: c.ContactName, ContactPhone: c.ContactPhone, ContactEmail: c.ContactEmail, Email: c.Email,
 	}
 }
 
-// copyParties gives a void's credit note the parties of the invoice it
-// cancels, so it names the same seller and buyer whatever changed since.
-func copyParties(ctx context.Context, from, to uuid.UUID) error {
-	q := queries(ctx)
-	parties, err := q.ListInvoiceParties(ctx, []string{from.String()})
-	if err != nil {
-		return fmt.Errorf("read parties: %w", err)
-	}
-	for _, p := range parties {
-		if err := q.InsertParty(ctx, store.InsertPartyParams{
-			InvoiceID: to, Role: p.Role, Name: p.Name, TradingName: p.TradingName,
-			AddressLine1: p.AddressLine1, AddressLine2: p.AddressLine2, AddressLine3: p.AddressLine3,
-			City: p.City, PostCode: p.PostCode, CountrySubdivision: p.CountrySubdivision, CountryCode: p.CountryCode,
-			VatID: p.VatID, TaxNumber: p.TaxNumber, LegalRegistrationID: p.LegalRegistrationID,
-			JpRegistrationNumber: p.JpRegistrationNumber, ContactName: p.ContactName, ContactPhone: p.ContactPhone,
-			ContactEmail: p.ContactEmail, Iban: p.Iban, Bic: p.Bic, AccountName: p.AccountName,
-		}); err != nil {
-			return fmt.Errorf("copy %s: %w", p.Role, err)
-		}
+func insertParty(ctx context.Context, invoiceID uuid.UUID, p store.AppInvoiceParty) error {
+	if err := queries(ctx).InsertParty(ctx, store.InsertPartyParams{
+		InvoiceID: invoiceID, Role: p.Role, Name: p.Name, TradingName: p.TradingName,
+		AddressLine1: p.AddressLine1, AddressLine2: p.AddressLine2, AddressLine3: p.AddressLine3,
+		City: p.City, PostCode: p.PostCode, CountrySubdivision: p.CountrySubdivision, CountryCode: p.CountryCode,
+		VatID: p.VatID, TaxNumber: p.TaxNumber, LegalRegistrationID: p.LegalRegistrationID,
+		JpRegistrationNumber: p.JpRegistrationNumber, ContactName: p.ContactName, ContactPhone: p.ContactPhone,
+		ContactEmail: p.ContactEmail, Email: p.Email, Iban: p.Iban, Bic: p.Bic, AccountName: p.AccountName,
+	}); err != nil {
+		return fmt.Errorf("insert %s: %w", p.Role, err)
 	}
 	return nil
 }

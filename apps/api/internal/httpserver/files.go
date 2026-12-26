@@ -21,8 +21,8 @@ import (
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/worker"
 )
 
-// PDFs (ADR 0017): issuing enqueues a render, the drain endpoint renders, and
-// GET /files hands out presigned download URLs.
+// Files of issued documents (ADR 0017, ADR 0020): issuing asks for them, the
+// drain endpoint makes them, and GET /files hands out presigned download URLs.
 
 // downloadTTL is how long a presigned URL works (ADR 0017, P5).
 const downloadTTL = 5 * time.Minute
@@ -37,7 +37,7 @@ const (
 	drainPerMessage = 8 * time.Second
 )
 
-const renderAttempts = 5
+const fileAttempts = 5
 
 // requestFile asks for one file of the document, in the issue transaction, so
 // a failed issue asks for nothing (ADR 0017, D1). The job is what GET /files
@@ -89,7 +89,8 @@ func (h *handlers) ListInvoiceFiles(ctx context.Context, req api.ListInvoiceFile
 		}
 		out.Body.Data = append(out.Body.Data, api.InvoiceFile{
 			Kind: api.InvoiceFileKind(f.Kind), ContentType: f.ContentType, ByteSize: f.ByteSize,
-			Sha256: hex.EncodeToString(f.Sha256), Url: u, UrlExpiresAt: expires,
+			Sha256: hex.EncodeToString(f.Sha256), GeneratorCheckedWith: f.GeneratorCheckedWith,
+			Url: u, UrlExpiresAt: expires,
 		})
 	}
 	return out, nil
@@ -103,10 +104,17 @@ func drainHandler(cfg Config) http.Handler {
 	// A queue whose handler cannot work is not read at all, so its messages
 	// wait without using up attempts (ADR 0017, D10).
 	var queues []worker.Queue
+	// The XML comes first: it is the invoice, and it takes milliseconds.
+	if cfg.Files != nil {
+		queues = append(queues, worker.Queue{
+			Name: worker.XRechnungQueue, Handle: worker.WriteXRechnung(pool, log, cfg.Files),
+			GivenUp: worker.FileGivenUp(pool, worker.KindXRechnung), MaxAttempts: fileAttempts, Visibility: drainVisibility,
+		})
+	}
 	if cfg.Renderer != nil && cfg.Files != nil {
 		queues = append(queues, worker.Queue{
 			Name: worker.RenderQueue, Handle: worker.RenderPDF(pool, log, cfg.Renderer, cfg.Files),
-			GivenUp: worker.FileGivenUp(pool, worker.KindPDF), MaxAttempts: renderAttempts, Visibility: drainVisibility,
+			GivenUp: worker.FileGivenUp(pool, worker.KindPDF), MaxAttempts: fileAttempts, Visibility: drainVisibility,
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

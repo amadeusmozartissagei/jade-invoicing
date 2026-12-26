@@ -366,7 +366,7 @@ func (q *Queries) ListInvoiceLines(ctx context.Context, invoiceIds []string) ([]
 }
 
 const listInvoiceParties = `-- name: ListInvoiceParties :many
-select tenant_id, invoice_id, role, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, tax_number, legal_registration_id, jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name from app.invoice_parties where invoice_id = any(($1::text[])::uuid[]) order by invoice_id, role desc
+select tenant_id, invoice_id, role, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, tax_number, legal_registration_id, jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name, email from app.invoice_parties where invoice_id = any(($1::text[])::uuid[]) order by invoice_id, role desc
 `
 
 func (q *Queries) ListInvoiceParties(ctx context.Context, invoiceIds []string) ([]AppInvoiceParty, error) {
@@ -401,6 +401,7 @@ func (q *Queries) ListInvoiceParties(ctx context.Context, invoiceIds []string) (
 			&i.Iban,
 			&i.Bic,
 			&i.AccountName,
+			&i.Email,
 		); err != nil {
 			return nil, err
 		}

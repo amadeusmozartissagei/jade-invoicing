@@ -59,6 +59,7 @@ func newFileServer(t *testing.T, typst string) dbServer {
 	// Messages left by other tests and earlier runs would make drains slow
 	// and their counts unpredictable.
 	s.exec(t, `select pgmq.purge_queue('render_pdf')`)
+	s.exec(t, `select pgmq.purge_queue('write_xrechnung')`)
 	return s
 }
 
@@ -99,6 +100,7 @@ type fileResp struct {
 	ContentType  string    `json:"content_type"`
 	ByteSize     int64     `json:"byte_size"`
 	SHA256       string    `json:"sha256"`
+	CheckedWith  []string  `json:"generator_checked_with"`
 	URL          string    `json:"url"`
 	URLExpiresAt time.Time `json:"url_expires_at"`
 }
@@ -153,12 +155,17 @@ func download(t *testing.T, u string) []byte {
 	return b
 }
 
-// issuedGerman returns a tenant and one issued German invoice.
+// A private customer without an email address, so the document has no
+// XRechnung and the tests of the PDF queue see one file (ADR 0020).
+const privateCustomerJSON = `{"kind":"individual","name":"Max Beispiel","address_line1":"Musterstraße 1",` +
+	`"city":"Berlin","post_code":"10115","country_code":"DE"}`
+
+// issuedGerman returns a tenant and one issued German invoice with a PDF only.
 func (s dbServer) issuedGerman(t *testing.T) (admin.Created, string, string) {
 	t.Helper()
 	c := s.tenant(t, "DE")
 	s.completeSeller(t, c)
-	cust := s.newCustomer(t, c, fullCustomerJSON)["id"].(string)
+	cust := s.newCustomer(t, c, privateCustomerJSON)["id"].(string)
 	id := s.issueOK(t, c, s.readyDraft(t, c, cust))["id"].(string)
 	return c, cust, id
 }
@@ -283,8 +290,8 @@ func TestRenderIsNeverRepeated(t *testing.T) {
 	if r := s.drain(t)["render_pdf"]; r.Done != 1 {
 		t.Errorf("second drain = %+v", r)
 	}
-	if !strings.Contains(s.logs.String(), "already rendered") {
-		t.Errorf("no 'already rendered' log; log: %s", s.logs)
+	if !strings.Contains(s.logs.String(), "file already made") {
+		t.Errorf("no 'file already made' log; log: %s", s.logs)
 	}
 	second := s.files(t, c.Key, id)
 	if len(second) != 1 || second[0].SHA256 != first[0].SHA256 {
@@ -474,6 +481,11 @@ func TestScheduledDrainRequest(t *testing.T) {
 	if call() {
 		t.Error("called with an empty queue")
 	}
+	s.exec(t, `select pgmq.send('write_xrechnung', '{}')`)
+	if !call() {
+		t.Error("no call with an XRechnung waiting")
+	}
+	s.exec(t, `select pgmq.purge_queue('write_xrechnung')`)
 }
 
 // Tests for ADR 0019. "Criterion n" below refers to the list there.

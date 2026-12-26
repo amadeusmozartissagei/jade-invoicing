@@ -40,12 +40,12 @@ insert into app.invoice_parties (
   tenant_id, invoice_id, role, name, trading_name,
   address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code,
   vat_id, tax_number, legal_registration_id, jp_registration_number,
-  contact_name, contact_phone, contact_email, iban, bic, account_name
+  contact_name, contact_phone, contact_email, email, iban, bic, account_name
 ) values (
   app.current_tenant_id(), @invoice_id, @role, @name, @trading_name,
   @address_line1, @address_line2, @address_line3, @city, @post_code, @country_subdivision, @country_code,
   @vat_id, @tax_number, @legal_registration_id, @jp_registration_number,
-  @contact_name, @contact_phone, @contact_email, @iban, @bic, @account_name
+  @contact_name, @contact_phone, @contact_email, @email, @iban, @bic, @account_name
 );
 
 -- name: MarkInvoiceCorrected :execrows

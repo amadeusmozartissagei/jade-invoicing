@@ -128,15 +128,16 @@ type AppInvoice struct {
 }
 
 type AppInvoiceFile struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	InvoiceID   uuid.UUID
-	Kind        string
-	StoragePath string
-	ContentType string
-	ByteSize    int64
-	Sha256      []byte
-	CreatedAt   time.Time
+	ID                   uuid.UUID
+	TenantID             uuid.UUID
+	InvoiceID            uuid.UUID
+	Kind                 string
+	StoragePath          string
+	ContentType          string
+	ByteSize             int64
+	Sha256               []byte
+	CreatedAt            time.Time
+	GeneratorCheckedWith []string
 }
 
 type AppInvoiceFileJob struct {
@@ -188,6 +189,7 @@ type AppInvoiceParty struct {
 	Iban                 *string
 	Bic                  *string
 	AccountName          *string
+	Email                *string
 }
 
 type AppInvoiceTaxBreakdown struct {
