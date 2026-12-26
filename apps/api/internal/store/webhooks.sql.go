@@ -12,6 +12,151 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimDelivery = `-- name: ClaimDelivery :exec
+update app.webhook_deliveries set next_attempt_at = now() + make_interval(secs => $1) where id = $2
+`
+
+type ClaimDeliveryParams struct {
+	LeaseSeconds float64
+	ID           uuid.UUID
+}
+
+func (q *Queries) ClaimDelivery(ctx context.Context, arg ClaimDeliveryParams) error {
+	_, err := q.db.Exec(ctx, claimDelivery, arg.LeaseSeconds, arg.ID)
+	return err
+}
+
+const disableWebhookEndpoint = `-- name: DisableWebhookEndpoint :execrows
+update app.webhook_endpoints set enabled = false, disabled_reason = $1::text
+where id = $2 and url = $3 and enabled
+`
+
+type DisableWebhookEndpointParams struct {
+	Reason string
+	ID     uuid.UUID
+	Url    string
+}
+
+// Only the URL that answered: the client may have changed it meanwhile.
+func (q *Queries) DisableWebhookEndpoint(ctx context.Context, arg DisableWebhookEndpointParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableWebhookEndpoint, arg.Reason, arg.ID, arg.Url)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const endDelivery = `-- name: EndDelivery :exec
+update app.webhook_deliveries set status = 'dead', next_attempt_at = null, last_error = $1::text
+where id = $2 and status = 'pending'
+`
+
+type EndDeliveryParams struct {
+	Reason string
+	ID     uuid.UUID
+}
+
+// A delivery that ends without another attempt.
+func (q *Queries) EndDelivery(ctx context.Context, arg EndDeliveryParams) error {
+	_, err := q.db.Exec(ctx, endDelivery, arg.Reason, arg.ID)
+	return err
+}
+
+const finishDeliveryAttempt = `-- name: FinishDeliveryAttempt :execrows
+update app.webhook_deliveries set
+  status               = $1,
+  attempt_count        = attempt_count + 1,
+  last_attempt_at      = $2,
+  last_response_status = $3,
+  last_error           = $4,
+  next_attempt_at      = now() + make_interval(secs => $5::float8),
+  succeeded_at         = case when $1 = 'succeeded' then now() end
+where id = $6 and status = 'pending' and attempt_count = $7
+`
+
+type FinishDeliveryAttemptParams struct {
+	Status         string
+	StartedAt      *time.Time
+	ResponseStatus *int16
+	Error          *string
+	WaitSeconds    *float64
+	ID             uuid.UUID
+	AttemptsBefore int32
+}
+
+// wait_seconds is null when there is no further attempt. No row means that
+// the attempt was recorded already, by another message for the delivery.
+func (q *Queries) FinishDeliveryAttempt(ctx context.Context, arg FinishDeliveryAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishDeliveryAttempt,
+		arg.Status,
+		arg.StartedAt,
+		arg.ResponseStatus,
+		arg.Error,
+		arg.WaitSeconds,
+		arg.ID,
+		arg.AttemptsBefore,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getDeliveryForAttempt = `-- name: GetDeliveryForAttempt :one
+
+select d.status, d.attempt_count, d.event_id, d.endpoint_id,
+       greatest(0, ceil(extract(epoch from coalesce(d.next_attempt_at, now()) - now())))::int as wait_seconds,
+       v.payload::text as payload,
+       e.enabled, e.url, e.secret_ciphertext, e.secret_key_id,
+       e.previous_secret_ciphertext, e.previous_secret_key_id,
+       coalesce(e.previous_secret_expires_at > now(), false)::boolean as previous_secret_valid
+from app.webhook_deliveries d
+join app.events v on v.id = d.event_id
+join app.webhook_endpoints e on e.id = d.endpoint_id
+where d.id = $1
+for update of d
+`
+
+type GetDeliveryForAttemptRow struct {
+	Status                   string
+	AttemptCount             int32
+	EventID                  uuid.UUID
+	EndpointID               uuid.UUID
+	WaitSeconds              int32
+	Payload                  string
+	Enabled                  bool
+	Url                      string
+	SecretCiphertext         []byte
+	SecretKeyID              string
+	PreviousSecretCiphertext []byte
+	PreviousSecretKeyID      *string
+	PreviousSecretValid      bool
+}
+
+// ---------- what the delivery worker does (worker/deliver.go) ----------
+// wait_seconds is 0 when the delivery is due. The row stays locked until the
+// attempt is claimed, so two messages for one delivery cannot both send it.
+func (q *Queries) GetDeliveryForAttempt(ctx context.Context, id uuid.UUID) (GetDeliveryForAttemptRow, error) {
+	row := q.db.QueryRow(ctx, getDeliveryForAttempt, id)
+	var i GetDeliveryForAttemptRow
+	err := row.Scan(
+		&i.Status,
+		&i.AttemptCount,
+		&i.EventID,
+		&i.EndpointID,
+		&i.WaitSeconds,
+		&i.Payload,
+		&i.Enabled,
+		&i.Url,
+		&i.SecretCiphertext,
+		&i.SecretKeyID,
+		&i.PreviousSecretCiphertext,
+		&i.PreviousSecretKeyID,
+		&i.PreviousSecretValid,
+	)
+	return i, err
+}
+
 const getWebhookDeliveryForUpdate = `-- name: GetWebhookDeliveryForUpdate :one
 select d.id, d.tenant_id, d.event_id, d.endpoint_id, d.status, d.attempt_count, d.next_attempt_at, d.last_attempt_at, d.last_response_status, d.last_error, d.succeeded_at, d.created_at, d.updated_at, v.type as event_type, e.enabled as endpoint_enabled
 from app.webhook_deliveries d
@@ -98,6 +243,50 @@ func (q *Queries) GetWebhookEndpointForUpdate(ctx context.Context, id uuid.UUID)
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertSystemAuditLog = `-- name: InsertSystemAuditLog :exec
+insert into app.audit_log (tenant_id, actor_type, action, subject_type, subject_id)
+values (app.current_tenant_id(), 'system', $1, $2::text, $3::uuid)
+`
+
+type InsertSystemAuditLogParams struct {
+	Action      string
+	SubjectType string
+	SubjectID   uuid.UUID
+}
+
+// For what the platform does on its own.
+func (q *Queries) InsertSystemAuditLog(ctx context.Context, arg InsertSystemAuditLogParams) error {
+	_, err := q.db.Exec(ctx, insertSystemAuditLog, arg.Action, arg.SubjectType, arg.SubjectID)
+	return err
+}
+
+const insertWebhookAttempt = `-- name: InsertWebhookAttempt :exec
+insert into app.webhook_attempts (tenant_id, delivery_id, attempt_no, started_at, duration_ms, response_status, error)
+select app.current_tenant_id(), $1::uuid, coalesce(max(attempt_no), 0) + 1,
+       $2::timestamptz, $3::int, $4::smallint, $5::text
+from app.webhook_attempts where delivery_id = $1::uuid
+`
+
+type InsertWebhookAttemptParams struct {
+	DeliveryID     uuid.UUID
+	StartedAt      time.Time
+	DurationMs     int32
+	ResponseStatus *int16
+	Error          *string
+}
+
+// Numbers go on after a redelivery, which starts the schedule over.
+func (q *Queries) InsertWebhookAttempt(ctx context.Context, arg InsertWebhookAttemptParams) error {
+	_, err := q.db.Exec(ctx, insertWebhookAttempt,
+		arg.DeliveryID,
+		arg.StartedAt,
+		arg.DurationMs,
+		arg.ResponseStatus,
+		arg.Error,
+	)
+	return err
 }
 
 const insertWebhookEndpoint = `-- name: InsertWebhookEndpoint :one

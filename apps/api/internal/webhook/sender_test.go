@@ -270,10 +270,15 @@ func fakeDNS(t *testing.T, answers ...string) *net.Resolver {
 	}}
 }
 
-// The environment must not route deliveries through a proxy, whose address
-// would then be checked in place of the receiver's.
-func TestNoProxyFromTheEnvironment(t *testing.T) {
-	if guardedTransport(nil).Proxy != nil {
+// Criterion 11: nothing gets around the check. With a proxy from the
+// environment it would see the proxy's address, and an attempt on a kept
+// connection would not be checked at all.
+func TestTransportHasNoWayAroundTheCheck(t *testing.T) {
+	tr := guardedTransport(nil)
+	if tr.Proxy != nil {
 		t.Error("the transport asks for a proxy")
+	}
+	if !tr.DisableKeepAlives {
+		t.Error("the transport keeps connections")
 	}
 }

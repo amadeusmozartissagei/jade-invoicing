@@ -452,7 +452,8 @@ func TestMessagesWaitWithoutStorage(t *testing.T) {
 }
 
 // D5: the scheduled function calls the drain endpoint only when Vault holds
-// its URL and token and a render message is visible.
+// its URL and token and a message is visible, in whatever queue (ADR 0022,
+// criterion 14).
 func TestScheduledDrainRequest(t *testing.T) {
 	s := newFileServer(t, "")
 	call := func() bool {
@@ -468,6 +469,7 @@ func TestScheduledDrainRequest(t *testing.T) {
 	deleteSecrets()
 	t.Cleanup(deleteSecrets)
 
+	s.exec(t, `select pgmq.purge_queue('webhook_deliveries')`)
 	_, _, _ = s.issuedGerman(t)
 	if call() {
 		t.Error("called without Vault secrets")
@@ -479,13 +481,22 @@ func TestScheduledDrainRequest(t *testing.T) {
 	}
 	s.exec(t, `select pgmq.purge_queue('render_pdf')`)
 	if call() {
-		t.Error("called with an empty queue")
+		t.Error("called with empty queues")
 	}
 	s.exec(t, `select pgmq.send('write_xrechnung', '{}')`)
 	if !call() {
 		t.Error("no call with an XRechnung waiting")
 	}
 	s.exec(t, `select pgmq.purge_queue('write_xrechnung')`)
+	s.exec(t, `select pgmq.send('webhook_deliveries', '{}', 60)`)
+	if call() {
+		t.Error("called for a message that is not due")
+	}
+	s.exec(t, `update pgmq.q_webhook_deliveries set vt = now()`)
+	if !call() {
+		t.Error("no call for a waiting webhook")
+	}
+	s.exec(t, `select pgmq.purge_queue('webhook_deliveries')`)
 }
 
 // Tests for ADR 0019. "Criterion n" below refers to the list there.

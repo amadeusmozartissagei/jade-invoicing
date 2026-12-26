@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/dbtest"
@@ -25,14 +26,23 @@ func testQueue(t *testing.T, name string) *pgxpool.Pool {
 	t.Helper()
 	admin := dbtest.AdminPool(t)
 	name = "test_" + name
-	for _, sql := range []string{
-		`select pgmq.create('` + name + `')`,
-		`grant select, insert, update, delete on pgmq.q_` + name + ` to jade_api`,
-		`grant select, insert on pgmq.a_` + name + ` to jade_api`,
-	} {
-		if _, err := admin.Exec(t.Context(), sql); err != nil {
-			t.Fatal(err)
+	err := pgx.BeginFunc(t.Context(), admin, func(tx pgx.Tx) error {
+		for _, sql := range []string{
+			`select pgmq.create('` + name + `')`,
+			// app.request_queue_drain looks at every listed queue, and other
+			// packages' tests call it at the same time.
+			`delete from pgmq.meta where queue_name = '` + name + `'`,
+			`grant select, insert, update, delete on pgmq.q_` + name + ` to jade_api`,
+			`grant select, insert on pgmq.a_` + name + ` to jade_api`,
+		} {
+			if _, err := tx.Exec(t.Context(), sql); err != nil {
+				return err
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	// t.Context is canceled by the time cleanups run.
 	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), `select pgmq.drop_queue($1)`, name) })

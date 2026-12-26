@@ -125,6 +125,7 @@ func TestBadKeyringIsRefusedWithoutShowingIt(t *testing.T) {
 		"empty ID":      ":" + material,
 		"not base64":    "k1:" + material[:43] + "!",
 		"short key":     "k1:" + base64.StdEncoding.EncodeToString([]byte("too short")),
+		"AES-128 key":   "k1:" + base64.StdEncoding.EncodeToString([]byte("0123456789abcdef")),
 		"same ID twice": testKey1 + "," + testKey1,
 		"empty entry":   testKey1 + ",",
 	} {
