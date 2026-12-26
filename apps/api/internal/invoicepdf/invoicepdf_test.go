@@ -394,6 +394,22 @@ func TestJapaneseReturnInvoiceShowsBothDates(t *testing.T) {
 	assertContains(t, got, "返還等の年月日 2026年11月21日", "元の取引年月日 2026年10月31日", "INV-000006")
 }
 
+// A German page states a supply date and a period when the document has both,
+// as its XML does (ADR 0020). A Japanese one states the date.
+func TestSupplyDateAndPeriod(t *testing.T) {
+	r := renderer(t)
+	de, jp := germanInvoice(), japaneseInvoice()
+	for _, in := range []*invoicepdf.Input{&de, &jp} {
+		in.SupplyPeriodStart, in.SupplyPeriodEnd = ptr(date("2026-11-01")), ptr(date("2026-11-30"))
+	}
+	assertContains(t, text(t, r, de), "Leistungsdatum 20.11.2026", "Leistungszeitraum 01.11.2026 – 30.11.2026")
+	got := text(t, r, jp)
+	assertContains(t, got, "2026年11月21日")
+	if strings.Contains(squeeze(got), "2026年11月30日") {
+		t.Error("the Japanese page states the period too")
+	}
+}
+
 // Criterion 8, Germany: a seller with a tax number and no VAT ID.
 func TestGermanSellerWithTaxNumber(t *testing.T) {
 	in := germanInvoice()
