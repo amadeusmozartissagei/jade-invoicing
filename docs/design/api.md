@@ -171,7 +171,7 @@ One resource for all three document types (D3).
 | `PATCH /v1/invoices/{id}` | Edit a draft (A4, A5) |
 | `DELETE /v1/invoices/{id}` | Delete a draft |
 | `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing. In Germany that includes what an XRechnung needs, when the customer is a business established there and the seller is no small business (ADR 0020), and reverse charge is refused unless both sides are established there (ADR 0024) |
-| `POST /v1/invoices/{id}/void` | Void an issued invoice or corrected invoice (D4). Body: `reason`. Returns the voided original and the full credit note issued with it |
+| `POST /v1/invoices/{id}/void` | Void an issued invoice or corrected invoice (D4). Body: `reason`. Returns the voided original and the full credit note issued with it, which names the invoice and the reason in the document's language |
 | `GET /v1/invoices/{id}/files` | Files with signed download URLs, and the status of each file (A8) |
 | `POST /v1/invoices/{id}/payments` | Record a payment (D9). More than the amount due is accepted; a date in the future is not (ADR 0025) |
 | `GET /v1/invoices/{id}/payments` | List payments |
@@ -195,7 +195,7 @@ The kinds in use (ADR 0020):
 
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/webhook-endpoints` | Register a URL; the signing secret is in this response only |
+| `POST /v1/webhook-endpoints` | Register a URL; the signing secret is in this response only. At most 5 endpoints, disabled ones included (`409 limit_reached`, ADR 0023) |
 | `GET /v1/webhook-endpoints`, `GET /v1/webhook-endpoints/{id}` | List and read (never the secret) |
 | `PATCH /v1/webhook-endpoints/{id}` | Change `url`, `event_types`, `enabled` |
 | `POST /v1/webhook-endpoints/{id}/rotate-secret` | New secret, returned once; the old one keeps signing for 24 h (W4) |

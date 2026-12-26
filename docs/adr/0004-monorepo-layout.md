@@ -1,6 +1,6 @@
 # 0004. Monorepo layout: apps/api and apps/dashboard as two Vercel projects
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0023](0023-public-demo.md), D1, replaces `apps/dashboard` by `apps/demo`.
 - **Date:** 2026-11-01
 - **Decided by:** Hamza Pratama (owner), with research by the AI coding agent
 

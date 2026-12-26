@@ -1,6 +1,6 @@
 # 0016. Issuing, voiding, and correcting documents, and the event outbox
 
-- **Status:** Proposed (implemented; waiting for the owner's review of the choices below). [ADR 0019](0019-correctness-and-recovery.md), R3, amends the dates in I5 for Japan. [ADR 0020](0020-xrechnung.md) adds to I3 what an XRechnung needs. [ADR 0025](0025-payments-number-series-and-api-keys.md), P5, adds `invoice.paid` at issue when nothing is left to pay.
+- **Status:** Proposed (implemented; waiting for the owner's review of the choices below). [ADR 0019](0019-correctness-and-recovery.md), R3, amends the dates in I5 for Japan. [ADR 0020](0020-xrechnung.md) adds to I3 what an XRechnung needs. [ADR 0025](0025-payments-number-series-and-api-keys.md), P5, adds `invoice.paid` at issue when nothing is left to pay. [ADR 0023](0023-public-demo.md), D11, writes the note in I5 in the language of the document.
 - **Date:** 2026-11-21
 - **Decided by:** The AI coding agent, inside the design Hamza Pratama (owner) accepted in ADR 0007 (D4 void, D5 party copies, D6 numbering, D10 corrections), ADR 0008 (API), and ADR 0009 (webhooks). The choices here are the ones those ADRs left open. Each has the alternative that was considered.
 
