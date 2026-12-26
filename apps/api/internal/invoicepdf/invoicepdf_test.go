@@ -57,6 +57,17 @@ func pdfText(t *testing.T, pdf []byte) string {
 	return poppler(t, "pdftotext", pdf, "-enc", "UTF-8", "-layout", "FILE", "-")
 }
 
+// rows renders in and returns the page's text in reading order. Unlike the
+// layout of text, it never moves a table's cell to another row.
+func rows(t *testing.T, r *invoicepdf.Renderer, in invoicepdf.Input) string {
+	t.Helper()
+	pdf, err := r.Render(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return poppler(t, "pdftotext", pdf.Bytes, "-enc", "UTF-8", "-raw", "FILE", "-")
+}
+
 // boldText renders in and returns what is set in bold, without whitespace.
 func boldText(t *testing.T, r *invoicepdf.Renderer, in invoicepdf.Input) string {
 	t.Helper()
@@ -246,13 +257,13 @@ func TestJapaneseReducedRateMarks(t *testing.T) {
 		want  []string
 		marks int // how often ※ is on the page: once per line, and in the note
 	}{
-		{"8% only", []string{"10", "8"}, []string{"品目8 ※", "※は軽減税率対象", "8%対象", "90円 7円"}, 2},
-		{"1% only", []string{"10", "1.00"}, []string{"品目1.00 ※", "※は軽減税率対象", "1%対象", "90円 0円"}, 2},
+		{"8% only", []string{"10", "8"}, []string{"品目8 ※", "※は軽減税率対象", "8%対象 90円 7円"}, 2},
+		{"1% only", []string{"10", "1.00"}, []string{"品目1.00 ※", "※は軽減税率対象", "1%対象 90円 0円"}, 2},
 		{"both", []string{"10", "8", "1", "1"}, []string{"品目8 ※8%", "品目1 ※1%", "※8%・※1%は軽減税率対象"}, 5},
-		{"standard only", []string{"10"}, []string{"10%対象", "90円 9円"}, 0},
+		{"standard only", []string{"10"}, []string{"10%対象 90円 9円"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := text(t, r, doc(tc.rates...))
+			got := rows(t, r, doc(tc.rates...))
 			assertContains(t, got, tc.want...)
 			if n := strings.Count(got, "※"); n != tc.marks {
 				t.Errorf("%d marks, want %d\n%s", n, tc.marks, got)
@@ -390,6 +401,56 @@ func TestMinimalInvoiceRenders(t *testing.T) {
 	in.DueDate, in.Seller.IBAN = nil, ""
 	got := text(t, renderer(t), in)
 	assertContains(t, got, "Rechnung", "271,71 EUR")
+}
+
+func assertLacks(t *testing.T, got string, not ...string) {
+	t.Helper()
+	flat := squeeze(got)
+	for _, w := range not {
+		if strings.Contains(flat, squeeze(w)) {
+			t.Errorf("PDF text has %q\n--- text ---\n%s", w, got)
+		}
+	}
+}
+
+// ADR 0024, criterion 11: a page without VAT says why, on the line and in a
+// note, and states no tax (§ 14a Abs. 5 UStG). A page with both keeps the two
+// apart.
+func TestReverseChargePage(t *testing.T) {
+	r := renderer(t)
+	const reason = "Steuerschuldnerschaft des Leistungsempfängers"
+
+	all := germanInvoice()
+	for i := range all.Lines {
+		all.Lines[i].TaxCategory, all.Lines[i].TaxRate = "AE", decimal.Zero
+	}
+	all.Breakdown = []invoicepdf.TaxSubtotal{{TaxCategory: "AE", TaxableAmount: d("231.50"), ExemptionReason: reason}}
+	all.TaxTotal, all.TaxInclusiveTotal, all.AmountDue = decimal.Zero, d("231.50"), d("231.50")
+	got := rows(t, r, all)
+	assertContains(t, got, "100,00 § 13b 200,00", "10,50 § 13b 31,50", "Gesamtbetrag 231,50 EUR", "§ 13b UStG: "+reason)
+	assertLacks(t, got, "%", "USt-Satz", "Umsatzsteuer", "Summe netto", "0,00 EUR")
+
+	part := germanInvoice()
+	part.Lines[1].TaxCategory, part.Lines[1].TaxRate = "AE", decimal.Zero
+	part.Breakdown[1] = invoicepdf.TaxSubtotal{TaxCategory: "AE", TaxableAmount: d("31.50"), ExemptionReason: reason}
+	part.TaxTotal, part.TaxInclusiveTotal, part.AmountDue = d("38"), d("269.50"), d("269.50")
+	got = rows(t, r, part)
+	assertContains(t, got, "100,00 19 % 200,00", "10,50 § 13b 31,50", "19 % 200,00 EUR 38,00 EUR", "§ 13b UStG 31,50 EUR –",
+		"Summe netto 231,50 EUR", "Umsatzsteuer 38,00 EUR", "Gesamtbetrag 269,50 EUR", "§ 13b UStG: "+reason)
+	assertLacks(t, got, "0,00 EUR 0,00", " 0 %", "7 %")
+}
+
+// A category the page has no words for is an error, not a page that looks
+// like an ordinary invoice.
+func TestUnknownCategoryIsRefused(t *testing.T) {
+	r := renderer(t)
+	jp, de, breakdown := japaneseInvoice(), germanInvoice(), germanInvoice()
+	jp.Lines[0].TaxCategory, de.Lines[0].TaxCategory, breakdown.Breakdown[0].TaxCategory = "AE", "Z", "Z"
+	for name, in := range map[string]invoicepdf.Input{"JP": jp, "DE": de, "breakdown": breakdown} {
+		if _, err := r.Render(context.Background(), in); err == nil || !strings.Contains(err.Error(), "tax category") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
 }
 
 // TestWriteSamples writes a German and a Japanese PDF to PDF_SAMPLE_DIR, for

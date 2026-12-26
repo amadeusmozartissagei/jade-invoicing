@@ -3,6 +3,7 @@ package cii
 import (
 	_ "embed"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -73,7 +74,7 @@ func Check(p Profile, doc Document) []Defect {
 
 	need("BT-27", s.Name)
 	if text(s.VATID) == nil && text(s.TaxNumber) == nil {
-		add("BT-31", true) // BR-S-02
+		add("BT-31", true) // BR-S-02, BR-AE-02
 	}
 	vatID("BT-31", s.VATID)
 	if xr {
@@ -94,6 +95,10 @@ func Check(p Profile, doc Document) []Defect {
 	}
 
 	need("BT-44", b.Name)
+	if text(b.VATID) == nil && text(b.LegalRegistrationID) == nil &&
+		slices.ContainsFunc(doc.Lines, func(l Line) bool { return l.TaxCategory == "AE" }) {
+		add("BT-48", true) // BR-AE-02: the buyer owes the VAT, so the file must identify it
+	}
 	vatID("BT-48", b.VATID)
 	if xr {
 		need("BT-49", b.ElectronicAddress) // PEPPOL-EN16931-R010

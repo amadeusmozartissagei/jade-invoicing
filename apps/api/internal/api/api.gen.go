@@ -273,12 +273,15 @@ func (e InvoiceFileStatus) Valid() bool {
 
 // Defines values for InvoiceLineInputTaxCategory.
 const (
-	S InvoiceLineInputTaxCategory = "S"
+	AE InvoiceLineInputTaxCategory = "AE"
+	S  InvoiceLineInputTaxCategory = "S"
 )
 
 // Valid indicates whether the value is a known member of the InvoiceLineInputTaxCategory enum.
 func (e InvoiceLineInputTaxCategory) Valid() bool {
 	switch e {
+	case AE:
+		return true
 	case S:
 		return true
 	default:
@@ -979,7 +982,7 @@ type InvoiceLine struct {
 
 	// TaxRate Percentage as a decimal string; must be a valid rate for the jurisdiction on the supply date
 	//
-	// Examples: 19, 7, 10, 8
+	// Examples: 19, 7, 10, 8, 1, 0
 	TaxRate  TaxRate `json:"tax_rate"`
 	UnitCode string  `json:"unit_code"`
 
@@ -1009,7 +1012,11 @@ type InvoiceLineInput struct {
 	// Quantity BT-129; greater than 0
 	Quantity Quantity `json:"quantity"`
 
-	// TaxCategory BT-151; only standard-rated in phase 1
+	// TaxCategory BT-151. `S`: taxed at `tax_rate`, the only category in Japan.
+	// `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
+	// `tax_rate` is `0`. Only between two businesses established in
+	// Germany, and the customer needs a VAT ID or legal registration
+	// ID. A credit note uses the categories of the invoice it credits.
 	TaxCategory *InvoiceLineInputTaxCategory `json:"tax_category,omitempty"`
 
 	// TaxRate BT-152
@@ -1022,7 +1029,11 @@ type InvoiceLineInput struct {
 	UnitPrice Quantity `json:"unit_price"`
 }
 
-// InvoiceLineInputTaxCategory BT-151; only standard-rated in phase 1
+// InvoiceLineInputTaxCategory BT-151. `S`: taxed at `tax_rate`, the only category in Japan.
+// `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
+// `tax_rate` is `0`. Only between two businesses established in
+// Germany, and the customer needs a VAT ID or legal registration
+// ID. A credit note uses the categories of the invoice it credits.
 type InvoiceLineInputTaxCategory string
 
 // InvoiceList defines model for InvoiceList.
@@ -1296,7 +1307,7 @@ type TaxBreakdown struct {
 
 	// TaxRate Percentage as a decimal string; must be a valid rate for the jurisdiction on the supply date
 	//
-	// Examples: 19, 7, 10, 8
+	// Examples: 19, 7, 10, 8, 1, 0
 	TaxRate TaxRate `json:"tax_rate"`
 
 	// TaxableAmount Money as a decimal string with at most the currency's minor units (EUR 2, JPY 0). Negative only where
@@ -1309,7 +1320,7 @@ type TaxBreakdown struct {
 
 // TaxRate Percentage as a decimal string; must be a valid rate for the jurisdiction on the supply date
 //
-// Examples: 19, 7, 10, 8
+// Examples: 19, 7, 10, 8, 1, 0
 type TaxRate = string
 
 // Tenant defines model for Tenant.

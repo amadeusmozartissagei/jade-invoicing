@@ -81,6 +81,14 @@ type locale struct {
 	rate                     func(decimal.Decimal) string
 	money                    func(l locale, d decimal.Decimal, minor int32, currency string) string
 	units                    map[string]string
+	// untaxed holds the categories without VAT that the jurisdiction has.
+	untaxed map[string]untaxedCategory
+}
+
+// untaxedCategory is how a page names a VAT category without VAT.
+type untaxedCategory struct {
+	line string // in place of the rate, on the line
+	row  string // in place of the rate, in the table of taxes and the note
 }
 
 // Titles follow from the document type alone (ADR 0017, P4). "Gutschrift"
@@ -112,6 +120,7 @@ var locales = map[string]locale{
 			"C62": "Stk.", "H87": "Stk.", "HUR": "Std.", "DAY": "Tag(e)", "MON": "Monat(e)",
 			"KGM": "kg", "MTR": "m", "LTR": "l", "MIN": "Min.",
 		},
+		untaxed: map[string]untaxedCategory{"AE": {line: "§ 13b", row: "§ 13b UStG"}},
 	},
 	"JP": {
 		lang: "ja",
@@ -264,30 +273,55 @@ func buildView(in Input) (view, error) {
 			}
 			desc += p
 		}
+		rate := l.rate(ln.TaxRate)
+		if !taxed(ln.TaxCategory) {
+			c, ok := l.untaxed[ln.TaxCategory]
+			if !ok {
+				return view{}, fmt.Errorf("invoicepdf: unknown tax category %q", ln.TaxCategory)
+			}
+			rate = c.line
+		}
 		v.Lines = append(v.Lines, lineView{
 			Pos:         strconv.Itoa(i + 1),
 			Name:        name,
 			Description: desc,
 			Quantity:    l.quantity(ln.Quantity) + " " + l.unit(ln.UnitCode),
 			UnitPrice:   l.unitPrice(ln, in.MinorUnits),
-			TaxRate:     l.rate(ln.TaxRate),
+			TaxRate:     rate,
 			Net:         l.amount(ln.NetAmount, in.MinorUnits),
 		})
 	}
 
 	for _, b := range in.Breakdown {
+		if !taxed(b.TaxCategory) {
+			c, ok := l.untaxed[b.TaxCategory]
+			if !ok {
+				return view{}, fmt.Errorf("invoicepdf: unknown tax category %q", b.TaxCategory)
+			}
+			v.Taxes = append(v.Taxes, []string{c.row, money(b.TaxableAmount), "–"})
+			v.Notes = append(v.Notes, c.row+": "+b.ExemptionReason)
+			continue
+		}
 		label := l.rate(b.TaxRate)
 		if jp {
 			label += "対象"
 		}
 		v.Taxes = append(v.Taxes, []string{label, money(b.TaxableAmount), money(b.TaxAmount)})
 	}
+	// Without any VAT there is no tax to break down, and the invoice must not
+	// state one (§ 14a Abs. 5 UStG): one sum and the note say it all.
+	withTax := slices.ContainsFunc(in.Breakdown, func(b TaxSubtotal) bool { return taxed(b.TaxCategory) })
+	if !withTax {
+		v.Taxes = [][]string{}
+	}
 
 	addTotal := func(label string, d decimal.Decimal) {
 		v.Totals = append(v.Totals, total{pair: pair{label, money(d)}})
 	}
-	addTotal(l.netTotal, in.TaxExclusiveTotal)
-	addTotal(l.taxTotal, in.TaxTotal)
+	if withTax {
+		addTotal(l.netTotal, in.TaxExclusiveTotal)
+		addTotal(l.taxTotal, in.TaxTotal)
+	}
 	addTotal(l.grossTotal, in.TaxInclusiveTotal)
 	if in.PrepaidAmount.IsPositive() {
 		addTotal(l.prepaid, in.PrepaidAmount)
@@ -309,6 +343,9 @@ func buildView(in Input) (view, error) {
 	}
 	return v, nil
 }
+
+// taxed reports whether a line in the category has VAT.
+func taxed(category string) bool { return category == "" || category == "S" }
 
 func (l locale) partyLines(p Party, jurisdiction string, seller bool) []string {
 	var out []string
