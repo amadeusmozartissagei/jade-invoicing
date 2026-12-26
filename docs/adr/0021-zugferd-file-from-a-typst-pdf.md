@@ -1,6 +1,6 @@
 # 0021. Finish the ZUGFeRD file in Go, on top of Typst's PDF
 
-- **Status:** Accepted. This is the first half of slice 3: the file. Issuing and storing it is the second half.
+- **Status:** Accepted. This is the first half of slice 3: the file. Issuing and storing it is the second half, [ADR 0020](0020-xrechnung.md), X8.
 - **Date:** 2026-12-26
 - **Decided by:** The AI coding agent, under the roadmap Hamza Pratama delegated on 2026-12-26; for his later review
 

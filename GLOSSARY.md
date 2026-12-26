@@ -116,6 +116,14 @@ _Avoid_: Attachment, export, printout
 The work of making one document file that does not exist yet: pending while it is being tried, failed once all attempts are used.
 _Avoid_: Task, render request
 
+**E-Rechnung**:
+A structured electronic invoice as § 14 UStG defines it; German businesses must exchange these for domestic supplies.
+_Avoid_: E-invoice, PDF invoice
+
+**XRechnung**:
+A German document file that is only XML, in the German profile of EN 16931.
+_Avoid_: E-Rechnung (the legal term, which ZUGFeRD files meet too), XML file
+
 **ZUGFeRD file**:
 A German document file that shows the document as a PDF and carries it as XML; the XML is the invoice for tax purposes.
 _Avoid_: Hybrid PDF, Factur-X (the French name), e-invoice (when XRechnung is meant too)

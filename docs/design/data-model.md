@@ -108,9 +108,9 @@ One row per tenant (`tenant_id` is the PK): the seller details printed on invoic
 | `city`, `post_code` | BT-37, BT-38 | Required for XRechnung [BR-DE-3, BR-DE-4] |
 | `country_subdivision`, `country_code` | BT-39, BT-40 | ISO 3166-1 alpha-2 |
 | `vat_id` | BT-31 | DE: this or `tax_number` is required at issue |
-| `tax_number` | BT-32 | German Steuernummer |
+| `tax_number` | BT-32 | German Steuernummer. Without a `vat_id`, also BT-29 in an e-invoice (ADR 0020, X3) |
 | `jp_registration_number` | | `T` + 13 digits (check `^T[0-9]{13}$`); required at issue for JP |
-| `contact_name`, `contact_phone`, `contact_email` | BT-41, BT-42, BT-43 | *PII*. Required for XRechnung [BR-DE-2, BR-DE-5 to BR-DE-7] |
+| `contact_name`, `contact_phone`, `contact_email` | BT-41, BT-42, BT-43 | *PII*. Required for XRechnung [BR-DE-2, BR-DE-5 to BR-DE-7]. The email is also BT-34 |
 | `iban`, `bic`, `account_name` | BT-84, BT-86, BT-85 | Payment instructions, required for XRechnung [BR-DE-1] |
 
 ### `api_keys` (S, I, U: `revoked_at` and `last_used_at` only)
@@ -137,10 +137,10 @@ The tenant's customers (the buyers).
 | `address_line1` to `address_line3`, `city`, `post_code`, `country_subdivision`, `country_code` | BT-50 to BT-55, BT-163 | *PII* when `individual`. City and post code required for XRechnung [BR-DE-8, BR-DE-9] |
 | `vat_id` | BT-48 | |
 | `legal_registration_id` | BT-47 | |
-| `established_in_de` | | bool null. With `kind`, decides whether an E-Rechnung is required (from phase 2) |
+| `established_in_de` | | bool null. With `kind`, decides whether an E-Rechnung is required; when null, `country_code` decides (ADR 0020, X4) |
 | `default_buyer_reference` | BT-10 | Falls back to `-` [BMF-FAQ Q6] |
 | `contact_name`, `contact_phone`, `contact_email` | BT-56 to BT-58 | *PII* |
-| `email` | | Delivery address for invoices. *PII* |
+| `email` | BT-49 | Delivery address for invoices. *PII*. Required for XRechnung [PEPPOL-EN16931-R010] |
 
 No hard delete through the API: a customer referenced by an issued invoice must stay. Erasure (phase 4) will blank the personal fields of this row; the invoices keep their own copies under the retention rules.
 
@@ -239,18 +239,19 @@ One row per VAT category and rate: EN 16931 BG-23, and Japan's per-rate totals a
 
 ### `invoice_parties` (S, I: written once, at issue)
 
-Two rows per issued invoice (D5): `role` = `seller` or `buyer`, PK `(invoice_id, role)`. The columns are the union of the seller and customer address, identifier, and contact columns above. They are copied from `seller_profiles` and `customers` in the issue transaction, so later edits to those tables never change an issued invoice. *PII* as in the source tables.
+Two rows per issued invoice (D5): `role` = `seller` or `buyer`, PK `(invoice_id, role)`. The columns are the union of the seller and customer address, identifier, and contact columns above, and the customer's `email`. They are copied from `seller_profiles` and `customers` in the issue transaction, so later edits to those tables never change an issued invoice. *PII* as in the source tables.
 
 ### `invoice_files` (S, I)
 
 | Column | Notes |
 |---|---|
-| `invoice_id`, `kind` | `pdf` in phase 1; `xrechnung`, `zugferd`, `validation_report` in phase 2. `unique (invoice_id, kind)` |
+| `invoice_id`, `kind` | `pdf` or `xrechnung`. A German PDF is a ZUGFeRD file and stays `pdf` (ADR 0020, X8); `zugferd` and `validation_report` are allowed but not used. `unique (invoice_id, kind)` |
 | `storage_path` | Path in a private Supabase Storage bucket |
 | `content_type`, `byte_size` | |
 | `sha256` | bytea. The archived file is never regenerated; the hash proves it is unchanged |
+| `generator_checked_with` | text[]. The validators, with versions, that the program which made the file passes in CI. Not a statement about this file (ADR 0020, X9) |
 
-Rendered by a queue job after issue (ADR 0017).
+Made by a queue job after issue, one queue per kind: `render_pdf` and `write_xrechnung` (ADR 0017, ADR 0020).
 
 ### `invoice_file_jobs` (S, I, U: `status` only, D)
 
@@ -351,7 +352,7 @@ stateDiagram-v2
 ```
 
 - **Drafts** have no number and no legal effect. They can be edited or deleted.
-- **Issue** checks completeness (seller profile, customer, supply date, at least one line, valid rates), assigns the number, computes and stores the totals and breakdown, copies the parties, and sets `retention_until`. A credit note is issued the same way and gets its number from the series the tenant chooses. In Japan it needs a supply date of its own, the date of the return, and its rates must be rates of the invoice it credits (ADR 0019).
+- **Issue** checks completeness (seller profile, customer, supply date, at least one line, valid rates, and what an XRechnung needs when the document requires one, ADR 0020), assigns the number, computes and stores the totals and breakdown, copies the parties, and sets `retention_until`. A credit note is issued the same way and gets its number from the series the tenant chooses. In Japan it needs a supply date of its own, the date of the return, and its rates must be rates of the invoice it credits (ADR 0019).
 - **Void (D4)** creates and issues a credit note for the full amount that refers to the original, then sets the original to `voided`, all in one transaction. The credit note repeats the original's supply date, except in Japan, where it is the day of the void (ADR 0019). A partial credit note leaves the original `issued`.
 - **Correct (D10)** starts as a draft of type `corrected_invoice` with `preceding_invoice_id` set, edited like any draft, and restating all items. Issuing it locks the original, checks that it is still `issued`, gives the correction its own number, and sets the original to `corrected`, all in one transaction. A corrected invoice can itself be voided or corrected again.
 - **Rules checked in Go at issue:** a credit note may only refer to an `issued` invoice or corrected invoice (not a credit note, a draft, or a voided or corrected document), and all credit notes for one invoice together may not exceed its `tax_inclusive_total`. In phase 1 an invoice that already has payments or credit notes cannot be corrected, because carrying them over to the correction is not designed yet.

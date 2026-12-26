@@ -354,3 +354,15 @@ Another of the agents that worked at the same time, in its own worktree with a w
 - **Tests that prove nothing.** Two checks looked fine and were not. A run without the database address skipped every test and reported "ok". The first mutation run counted failures that came from files missing in the copies, not from the mutations; it was stopped and repeated with a baseline that had to pass first.
 - **Mutation check.** 33 mutations. One showed a test too weak to notice that a bad argument was accepted. One cannot change the outcome.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-26: Slice 2, XRechnung, and the second half of slice 3 (ADR 0020)
+
+A third agent of the same day, in its own worktree with a written brief. The brief set the goal and named open questions, such as the sign of credit notes; the agent answered them from primary sources and made the decisions Hamza had delegated.
+
+- **The validator as a second opinion.** The cases that the check at issue refuses are also written as files, and KoSIT has to reject each one by the expected rule. Neither the agent nor its tests decide what a valid XRechnung is.
+- **The brief was not followed to the letter once.** It asked to refuse every document that cannot become an XRechnung. That would have blocked invoices to private customers without an email address, for whom the law asks no E-Rechnung. The agent limited the refusal to domestic B2B and wrote down why.
+- **An old test found a gap in the new code.** A tenant with an empty profile first got the fields of § 14 UStG, and the XRechnung fields only on the next try. The test for "everything is listed at once" failed, and the code was changed, not the test's meaning.
+- **A comparison found an old gap.** Reading the XML back from the PDF and looking for its values on the page showed that the page dropped the supply period when a supply date was given too.
+- **Interrupted once** by a usage limit. The work continued from the branch and a summary; slice 1 had been merged meanwhile.
+- **Mutation check.** 87 mutations. Seven were only caught after a test was added or made stricter, and one showed a condition that could never matter, which was removed. A fault that does not compile proves nothing: six of those were rewritten and run again instead of being counted as caught.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.
