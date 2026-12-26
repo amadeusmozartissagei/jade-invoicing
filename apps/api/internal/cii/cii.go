@@ -41,8 +41,8 @@ const (
 var typeCodes = map[Type]string{Invoice: "380", CreditNote: "381", CorrectedInvoice: "384"}
 
 // exemptions says why a category has no VAT: the reason in words (BT-120) and
-// its code in the VATEX list (BT-121). The words are the ones that German law
-// prescribes for the invoice (ADR 0024).
+// its code in the VATEX list (BT-121). German law asks for the same words on
+// the invoice (ADR 0024, T10).
 var exemptions = map[string]struct{ reason, code string }{
 	"AE": {"Steuerschuldnerschaft des Leistungsempfängers", "VATEX-EU-AE"}, // § 14a Abs. 5 UStG
 	"E":  {"Steuerbefreiung für Kleinunternehmer (§ 19 UStG)", ""},         // § 34a Satz 1 Nr. 5 UStDV; the list has no code for it

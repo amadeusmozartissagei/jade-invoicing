@@ -516,10 +516,24 @@ func TestTotalsAndMinorUnits(t *testing.T) {
 			wantConstraint(t, err, errCheck, "seller_profiles_small_business")
 		})
 	}
+	// The table of rates is written by migrations only, so the owner has to
+	// meet the same rule.
+	for name, tc := range map[string]struct{ category, rate, constraint string }{
+		"rates: standard rate of 0":    {"S", "0", "tax_rates_category_has_rate"},
+		"rates: reverse charge at 19%": {"AE", "19", "tax_rates_category_has_rate"},
+		"rates: unknown category":      {"Z", "0", "tax_rates_tax_category_check"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := admin.Exec(t.Context(), `insert into app.tax_rates (jurisdiction, tax_category, rate, valid_from)
+				values ('DE', $1, $2::numeric, '2099-01-01')`, tc.category, tc.rate)
+			wantConstraint(t, err, errCheck, tc.constraint)
+		})
+	}
 	for name, tc := range map[string]struct{ category, rate, tax, constraint string }{
 		"breakdown: standard rate of 0":      {"S", "0", "0", "invoice_tax_breakdowns_category_has_rate"},
 		"breakdown: reverse charge at 19%":   {"AE", "19", "0", "invoice_tax_breakdowns_category_has_rate"},
 		"breakdown: reverse charge with tax": {"AE", "0", "0.01", "invoice_tax_breakdowns_untaxed"},
+		"breakdown: unknown category":        {"Z", "0", "0", "invoice_tax_breakdowns_tax_category_check"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := inTenant(t, api, de, exec(t, `insert into app.invoice_tax_breakdowns
