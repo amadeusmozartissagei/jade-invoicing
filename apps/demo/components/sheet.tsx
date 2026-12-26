@@ -1,5 +1,6 @@
 "use client"
 import { useEffect, useState } from "react"
+import { ask } from "@/lib/ask"
 import { labels } from "@/lib/labels"
 import type { DocumentName, Run } from "@/lib/run"
 import { scenarios } from "@/lib/scenarios"
@@ -70,7 +71,7 @@ function XmlFile({ url, label, failed }: { url: string; label: string; failed: s
   const [text, setText] = useState("")
   useEffect(() => {
     let stale = false
-    fetch(url)
+    ask(url)
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`status ${r.status}`))))
       .then((xml) => stale || setText(xml))
       .catch(() => stale || setText(failed))

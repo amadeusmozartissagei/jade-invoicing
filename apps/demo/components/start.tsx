@@ -1,6 +1,7 @@
 "use client"
 import { useRouter } from "next/navigation"
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
+import { ask, patience } from "@/lib/ask"
 import type { Failure } from "@/lib/http"
 import type { ScenarioId } from "@/lib/scenarios"
 import { pathIn, texts, type Lang } from "@/lib/text"
@@ -21,15 +22,28 @@ export function Start({ scenario, lang, describedBy, label }: Props) {
   const [leaving, leave] = useTransition()
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<"unavailable" | "limit" | null>(null)
+  const [target, setTarget] = useState<string | null>(null)
+
+  // The router waits for ever for a page that got lost. The browser does not.
+  useEffect(() => {
+    if (!leaving || !target) return
+    const timer = setTimeout(() => location.assign(target), patience)
+    return () => clearTimeout(timer)
+  }, [leaving, target])
+
+  function go(path: string) {
+    setTarget(path)
+    leave(() => router.push(path))
+  }
 
   async function start() {
     setBusy(true)
     setProblem(null)
     try {
-      const response = await fetch(`/api/runs?scenario=${scenario}`, { method: "POST" })
+      const response = await ask(`/api/runs?scenario=${scenario}`, "POST")
       const answer = (await response.json()) as { run: string } | Failure
-      if ("run" in answer) leave(() => router.push(pathIn(lang, `/run/${answer.run}`)))
-      else if (answer.error === "limit" && answer.latest) leave(() => router.push(pathIn(lang, `/run/${answer.latest}?limit`)))
+      if ("run" in answer) go(pathIn(lang, `/run/${answer.run}`))
+      else if (answer.error === "limit" && answer.latest) go(pathIn(lang, `/run/${answer.latest}?limit`))
       else setProblem(answer.error === "limit" ? "limit" : "unavailable")
     } catch {
       setProblem("unavailable")

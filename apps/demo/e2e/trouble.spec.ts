@@ -121,3 +121,39 @@ test.describe("when something fails", () => {
     await accessible(page)
   })
 })
+
+// For the browser this is not an error: without a limit of its own, the page would wait for ever.
+test.describe("when an answer never comes", () => {
+  test.use({ extraHTTPHeaders: visitor(4) })
+  test.slow() // Each lost answer takes the page's whole patience (lib/ask.ts).
+  const lost = () => {}
+
+  test("a lost answer gives the button back, and a lost page is loaded again", async ({ page }) => {
+    await page.route("/api/runs?*", lost, { times: 1 })
+    await page.goto("/")
+    const article = page.getByRole("article", { name: "An invoice that has to be voided" })
+    await article.getByRole("button").click()
+    await expect(article.getByRole("status")).toContainText("The API does not answer right now.")
+
+    await page.route((url) => url.pathname.startsWith("/run/") && url.searchParams.has("_rsc"), lost)
+    await article.getByRole("button").click()
+    await expect(page.getByRole("button", { name: "Issue the invoice" })).toBeVisible()
+    await page.unrouteAll({ behavior: "ignoreErrors" })
+  })
+
+  test("a run goes on after a lost answer", async ({ page }) => {
+    await page.goto("/")
+    await page.getByRole("article", { name: "The goods come back" }).getByRole("button").click()
+    await page.waitForURL(/\/run\/jp-/)
+    await page.route(/\/api\/runs\/jp-[^/]+\/issue$/, lost, { times: 1 })
+    await page.getByRole("button", { name: "Issue the invoice" }).click()
+    await expect(page.getByRole("status").first()).toContainText("The API does not answer right now.")
+
+    await page.getByRole("button", { name: "Issue the invoice" }).click()
+    await page.route(/\/api\/runs\/jp-[^/]+$/, lost, { times: 1 })
+    await page.getByRole("button", { name: /return invoice/i }).click()
+    await expect(page.getByRole("status").first()).toContainText("The connection is slow or gone.")
+    await expect(page.getByRole("status").first()).toContainText("Finished.")
+    await page.unrouteAll({ behavior: "ignoreErrors" })
+  })
+})

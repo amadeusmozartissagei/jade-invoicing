@@ -1,6 +1,7 @@
 "use client"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
+import { ask } from "@/lib/ask"
 import { moment, secondsBetween } from "@/lib/format"
 import { waiting, type Run } from "@/lib/run"
 import { scenarios, type ScenarioId } from "@/lib/scenarios"
@@ -40,9 +41,9 @@ export function RunView({ initial, lang, limited }: Props) {
     setBusy(true)
     setTrouble(null)
     try {
-      let response = await fetch(`/api/runs/${run.id}/${step}`, { method: "POST" })
+      let response = await ask(`/api/runs/${run.id}/${step}`, "POST")
       // Somebody else with this link was faster, or this is an old tab.
-      if (response.status === 409) response = await fetch(`/api/runs/${run.id}`)
+      if (response.status === 409) response = await ask(`/api/runs/${run.id}`)
       if (!response.ok) throw new Error(`status ${response.status}`)
       setRun((await response.json()) as Run)
       if (step === "void" || !scenario.voidReason) now.current?.focus()
@@ -125,10 +126,10 @@ function usePolling(run: Run, onRun: (run: Run) => void, onTrouble: (trouble: "o
     const started = Date.now()
     let timer: ReturnType<typeof setTimeout>
     let stale = false
-    async function ask() {
+    async function look() {
       if (!document.hidden) {
         try {
-          const response = await fetch(`/api/runs/${id}`)
+          const response = await ask(`/api/runs/${id}`)
           if (stale) return
           if (response.ok) {
             onRun((await response.json()) as Run)
@@ -144,7 +145,7 @@ function usePolling(run: Run, onRun: (run: Run) => void, onTrouble: (trouble: "o
     function plan() {
       const waited = Date.now() - started
       setPace(waited > 300_000 ? "stopped" : waited > 45_000 ? "slow" : "normal")
-      if (waited <= 300_000) timer = setTimeout(ask, waited > 45_000 ? 6000 : 1500)
+      if (waited <= 300_000) timer = setTimeout(look, waited > 45_000 ? 6000 : 1500)
     }
     plan()
     return () => {
