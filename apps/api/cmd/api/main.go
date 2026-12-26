@@ -65,6 +65,7 @@ func run(log *slog.Logger) error {
 			Renderer:    renderer,
 			Files:       files,
 			DrainToken:  drainToken,
+			StatusToken: statusToken(log),
 			WebhookKeys: webhookKeys(log),
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -131,6 +132,15 @@ func pdfConfig(log *slog.Logger) (*invoicepdf.Renderer, *objstore.Store, string)
 		log.Warn("JADE_DRAIN_TOKEN is not set; /internal/queue/drain answers 401")
 	}
 	return renderer, files, token
+}
+
+// statusToken reads the token of the scheduled status check (ADR 0027).
+func statusToken(log *slog.Logger) string {
+	token := os.Getenv("JADE_STATUS_TOKEN")
+	if token == "" {
+		log.Warn("JADE_STATUS_TOKEN is not set; /internal/status answers 401")
+	}
+	return token
 }
 
 // webhookKeys reads the keys that encrypt webhook secrets (ADR 0022, V2 and

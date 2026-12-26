@@ -1,0 +1,67 @@
+# Asks twice a day whether something needs a person (ADR 0027): a free quota
+# that is filling up, documents without their files, webhooks that nobody
+# gets, or a job that fails. A failed run makes GitHub email the workflow's
+# owner; the numbers are in the log of the run. What to do about each one is
+# in docs/operations/runbook.md.
+name: Status
+
+on:
+  schedule:
+    # Off the hour, like keep-alive.yml.
+    - cron: "37 5,17 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: status
+  cancel-in-progress: false
+
+jobs:
+  api:
+    name: Database, storage, and worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the API
+        env:
+          STATUS_URL: https://jade-invoicing-api.vercel.app/internal/status
+          TOKEN: ${{ secrets.JADE_STATUS_TOKEN }}
+        # The token goes in by stdin, so it is in no list of processes. The
+        # retry is for a delayed answer; a real problem is still there after it.
+        run: |
+          printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+            curl --config - --fail-with-body --silent --show-error \
+              --retry 2 --retry-all-errors --retry-delay 30 \
+              --max-time 30 "$STATUS_URL"
+
+  vercel:
+    name: Vercel allowances
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERCEL_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Without the token, which can also write. The CLI fetches the rest of
+      # itself when it runs for the first time.
+      - name: Install the Vercel CLI
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund vercel@69.10.0
+          vercel --version
+      - name: Compare the last 30 days with the Hobby plan
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_USAGE_TOKEN }}
+        # 50%, not 80%: with the firewall rules in place, one address can use
+        # up a month's calls in little more than two days (ADR 0027, O5).
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::warning::VERCEL_USAGE_TOKEN is not set, so nobody watches the Vercel allowances"
+            exit 0
+          fi
+          vercel billing usage --json --non-interactive > usage.json
+          jq -r '.allowances[] | "\(.percentUsed | floor)%\t\(.name)"' usage.json
+          jq -e '(.allowances | length > 0) and all(.allowances[]; .percentUsed < 50)' usage.json > /dev/null ||
+            { echo "::error::A Vercel allowance is half used, or none was listed"; exit 1; }

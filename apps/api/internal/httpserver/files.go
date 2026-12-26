@@ -2,14 +2,11 @@ package httpserver
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -109,8 +106,7 @@ func (h *handlers) fileBodies(ctx context.Context, rows []store.AppInvoiceFile) 
 // drainHandler is POST /internal/queue/drain, which pg_cron calls through
 // pg_net (ADR 0017, P7 and D4). It is not part of the public contract.
 func drainHandler(cfg Config) http.Handler {
-	log, pool, token := cfg.Logger, cfg.DB, cfg.DrainToken
-	want := sha256.Sum256([]byte(token))
+	log, pool := cfg.Logger, cfg.DB
 	// A queue whose handler cannot work is not read at all, so its messages
 	// wait without using up attempts (ADR 0017, D10).
 	var queues []worker.Queue
@@ -132,10 +128,6 @@ func drainHandler(cfg Config) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		id := RequestID(req.Context())
-		if !drainAuthorized(req.Header.Get("Authorization"), token, want) {
-			unauthorized(w, id)
-			return
-		}
 		if pool == nil {
 			log.Error("drain", "request_id", id, "error", errDBNotConfigured)
 			problem.Write(w, problem.New(problem.Internal, id, ""))
@@ -152,18 +144,4 @@ func drainHandler(cfg Config) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{"queues": report})
 	})
-}
-
-// drainAuthorized compares hashes in constant time, so neither the token's
-// content nor its length leaks through timing. An unset token admits no one.
-func drainAuthorized(header, token string, want [32]byte) bool {
-	if token == "" {
-		return false
-	}
-	scheme, got, ok := strings.Cut(header, " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		return false
-	}
-	sum := sha256.Sum256([]byte(got))
-	return subtle.ConstantTimeCompare(sum[:], want[:]) == 1
 }
