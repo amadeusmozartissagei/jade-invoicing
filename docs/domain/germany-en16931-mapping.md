@@ -39,7 +39,7 @@ The table says detailed final invoices cannot yet be shown in the core model and
 
 ## Special cases (§ 14a and § 22c UStG)
 
-Out of scope for the MVP (domestic B2B), listed so the data model does not block them later.
+Only domestic reverse charge (§ 13b) is supported; see [germany-invoices-without-vat.md](germany-invoices-without-vat.md). The rest is out of scope and listed so the data model does not block it later.
 
 | Case | EN 16931 fields |
 |---|---|

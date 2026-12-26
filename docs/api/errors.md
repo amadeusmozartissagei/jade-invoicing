@@ -141,8 +141,8 @@ Each entry in `errors` has:
 | `out_of_range` | Outside the allowed range (for example `limit`, `padding`) |
 | `must_be_positive` | Must be greater than 0 |
 | `too_many_decimals` | More decimals than the currency allows (EUR 2, JPY 0), or than 6 for quantities and prices. Amounts are rejected, never rounded |
-| `rate_not_valid` | The tax rate is not valid for the jurisdiction on the supply date. For a Japanese credit note: the credited invoice has no line at this rate |
-| `not_allowed` | The field is not allowed here (for example `preceding_invoice_id` on a plain invoice, or setting a non-nullable field to `null`) |
+| `rate_not_valid` | The tax rate is not valid for the jurisdiction on the supply date (in Japan: on no day of the supply period), or does not fit the tax category: only `S` has a rate above 0. For a Japanese credit note: the credited invoice has no line at this rate |
+| `not_allowed` | The field is not allowed here (for example `preceding_invoice_id` on a plain invoice, or setting a non-nullable field to `null`). On `tax_category`: the category is not possible for this seller, customer, or supply date, or the credited invoice does not have it (ADR 0024). When the lines are not in the request, the error is on the date |
 | `must_match_preceding` | Must equal the preceding invoice's value (for example `customer_id` of a credit note) |
-| `invalid_period` | A period's end is before its start, or a line's period is not within the document's |
+| `invalid_period` | A period's end is before its start, or a line's period is not within the document's, or the seller becomes or stops being a small business within the supply period |
 | `url_not_allowed` | The webhook URL uses a port other than 443, contains a user name or password, or names a private or reserved address. A URL that does not start with `https://` is `invalid_format` |

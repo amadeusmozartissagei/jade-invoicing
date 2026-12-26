@@ -40,6 +40,18 @@ const (
 // typeCodes gives BT-3 (UNTDID 1001).
 var typeCodes = map[Type]string{Invoice: "380", CreditNote: "381", CorrectedInvoice: "384"}
 
+// exemptions says why a category has no VAT: the reason in words (BT-120) and
+// its code in the VATEX list (BT-121). German law asks for the same words on
+// the invoice (ADR 0024, T10).
+var exemptions = map[string]struct{ reason, code string }{
+	"AE": {"Steuerschuldnerschaft des Leistungsempfängers", "VATEX-EU-AE"}, // § 14a Abs. 5 UStG
+	"E":  {"Steuerbefreiung für Kleinunternehmer (§ 19 UStG)", ""},         // § 34a Satz 1 Nr. 5 UStDV; the list has no code for it
+}
+
+// ExemptionReason is why a line in the category has no VAT, as the invoice
+// has to state it, or "" for a category with VAT. The PDF prints it too.
+func ExemptionReason(category string) string { return exemptions[category].reason }
+
 // Payment means (BT-81, UNTDID 4461).
 const (
 	sepaTransfer = "58"
@@ -177,6 +189,7 @@ func Write(p Profile, doc Document) ([]byte, error) {
 		s.Taxes = append(s.Taxes, headerTax{
 			Amount: amount(b.TaxAmount), Type: "VAT", Basis: amount(b.TaxableAmount),
 			Category: b.TaxCategory, Rate: b.TaxRate.String(),
+			Reason: text(exemptions[b.TaxCategory].reason), ReasonCode: text(exemptions[b.TaxCategory].code),
 		})
 	}
 	s.Period = periodOf(doc.SupplyPeriodStart, doc.SupplyPeriodEnd)

@@ -516,16 +516,16 @@ func (h *handlers) seriesFor(ctx context.Context, given *uuid.UUID, errs *fieldE
 // checkDraft checks the domain rules the contract cannot express, adding
 // field errors to errs, and computes the totals when there are none.
 //
-// A line's rate must be valid for the jurisdiction on the supply date. A
-// draft may not have one yet; then the rate must be valid today in the
-// tenant's time zone. Issue checks again against the final date. When the
+// A line's rate must be valid for the jurisdiction on the supply date, see
+// rateDates. Issue checks again against the final date. When the
 // lines are not in the request body (a PATCH of other fields), a rate that
 // the new date makes invalid is reported at the date field instead, since
 // pointers point into the request body.
 //
 // A Japanese return is taxed at the rate of the sale it returns, whatever
 // the rate is on the day of the return [NTA-QA-FULL 問29]. Its lines may use
-// only the rates of the credited invoice, which cannot change any more.
+// only the rates of the credited invoice, which cannot change any more. In
+// Germany that holds for the tax category, see categoryRule.
 func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rounding, d *draft, linesInBody bool, errs *fieldErrors) (invoicecalc.Result, error) {
 	minor, ok := invoicecalc.MinorUnits(t.Currency)
 	if !ok {
@@ -538,22 +538,28 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 		errs.add("/supply_period_end", codeInvalidPeriod, "The supply period ends before it starts.")
 	}
 
-	onDate, datePtr, err := rateDate(t, d)
+	first, last, datePtr, err := rateDates(t, d)
 	if err != nil {
 		return invoicecalc.Result{}, err
 	}
 	valid := map[string]bool{} // by category and rate, filled as lines need them
 	rateKey := func(category string, rate decimal.Decimal) string { return category + "/" + rate.String() }
+	var credited []store.AppInvoiceTaxBreakdown
+	if d.Credits != nil {
+		if credited, err = queries(ctx).ListTaxBreakdowns(ctx, []string{d.Credits.String()}); err != nil {
+			return invoicecalc.Result{}, fmt.Errorf("read the credited invoice's rates: %w", err)
+		}
+	}
 	isReturn := japaneseReturn(t, d)
 	if isReturn {
 		datePtr = "" // no date can make these rates invalid
-		original, err := queries(ctx).ListTaxBreakdowns(ctx, []string{d.Credits.String()})
-		if err != nil {
-			return invoicecalc.Result{}, fmt.Errorf("read the credited invoice's rates: %w", err)
-		}
-		for _, b := range original {
+		for _, b := range credited {
 			valid[rateKey(b.TaxCategory, b.TaxRate)] = true
 		}
+	}
+	notAllowed, err := categoryRule(ctx, t, d, credited, last, errs)
+	if err != nil {
+		return invoicecalc.Result{}, err
 	}
 	for i, l := range d.Lines {
 		ptr := "/lines/" + strconv.Itoa(i)
@@ -566,6 +572,14 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 		if l.PeriodStart != nil && l.PeriodEnd != nil && l.PeriodEnd.Before(*l.PeriodStart) {
 			errs.add(ptr+"/period_end", codeInvalidPeriod, "The line period ends before it starts.")
 		}
+		if why := notAllowed(l.TaxCategory); why != "" {
+			if linesInBody {
+				errs.add(ptr+"/tax_category", codeNotAllowed, why)
+			} else {
+				errs.add(datePtr, codeNotAllowed, fmt.Sprintf("Line %d: %s", i+1, why))
+			}
+			continue // the rate follows from the category
+		}
 		key := rateKey(l.TaxCategory, l.TaxRate)
 		ok, seen := valid[key]
 		if !seen && !isReturn {
@@ -573,7 +587,8 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 				Jurisdiction: t.Jurisdiction,
 				TaxCategory:  l.TaxCategory,
 				Rate:         l.TaxRate,
-				OnDate:       onDate,
+				FirstDay:     first,
+				LastDay:      last,
 			})
 			if err != nil {
 				return invoicecalc.Result{}, fmt.Errorf("check rate: %w", err)
@@ -581,7 +596,11 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 			valid[key] = ok
 		}
 		if !ok {
-			detail := fmt.Sprintf("%s%% is not a %s rate on %s.", l.TaxRate, t.Jurisdiction, onDate.Format(time.DateOnly))
+			when := "on " + last.Format(time.DateOnly)
+			if first.Before(last) {
+				when = "between " + first.Format(time.DateOnly) + " and " + last.Format(time.DateOnly)
+			}
+			detail := fmt.Sprintf("%s%% is not a %s rate in tax category %s %s.", l.TaxRate, t.Jurisdiction, l.TaxCategory, when)
 			if isReturn {
 				detail = fmt.Sprintf("The credited invoice has no line at %s%%; a return is taxed at the rate of the original sale.", l.TaxRate)
 			}
@@ -619,20 +638,95 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 	return res, nil
 }
 
-// rateDate is the date a draft's rates must be valid on, and the pointer of
-// the field it came from: the supply date, else the end of the supply period,
-// else its start, else today in the tenant's time zone (pointer "").
-func rateDate(t store.AppTenant, d *draft) (time.Time, string, error) {
+// categoryRule returns a function that says why a line of d may not be in a
+// tax category, or "" when it may (ADR 0024).
+//
+// A German credit note takes back what was charged: it corrects the VAT of the
+// supply it refers to (§ 17 Abs. 1 UStG), so it uses the categories of the
+// credited invoice, whatever the seller or the buyer has become since.
+//
+// On any other German document, the seller's status on the day of supply
+// decides: a small business charges no VAT at all, and nobody else may use
+// its exemption.
+func categoryRule(ctx context.Context, t store.AppTenant, d *draft, credited []store.AppInvoiceTaxBreakdown,
+	day time.Time, errs *fieldErrors) (func(category string) string, error) {
+	if t.Jurisdiction == "JP" {
+		return func(category string) string {
+			if category != invoicecalc.Standard {
+				return "Japan has only the tax category S."
+			}
+			return ""
+		}, nil
+	}
+	if d.Credits != nil {
+		return func(category string) string {
+			if !slices.ContainsFunc(credited, func(b store.AppInvoiceTaxBreakdown) bool { return b.TaxCategory == category }) {
+				return fmt.Sprintf("The credited invoice has no line in tax category %s.", category)
+			}
+			return ""
+		}, nil
+	}
+
+	seller, err := queries(ctx).GetSellerProfile(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read seller profile: %w", err)
+	}
+	if d.SupplyDate == nil && d.SupplyPeriodStart != nil && d.SupplyPeriodEnd != nil &&
+		smallBusinessChanges(seller, *d.SupplyPeriodStart, *d.SupplyPeriodEnd) {
+		errs.add("/supply_period_end", codeInvalidPeriod, "The seller becomes or stops being a small business within this period. "+
+			"Invoice the supplies before and after the change separately, or give the supply_date of a single supply.")
+		return func(string) string { return "" }, nil // no category is right for the whole period
+	}
+	small, on := smallBusinessOn(seller, day), day.Format(time.DateOnly)
+	return func(category string) string {
+		switch {
+		case small && category != invoicecalc.Exempt:
+			return "The seller is a small business on " + on + " (§ 19 UStG) and charges no VAT: use tax_category E and tax_rate 0."
+		case !small && category == invoicecalc.Exempt:
+			return "Tax category E is for small businesses (§ 19 UStG), and by its profile the seller is none on " + on + "."
+		}
+		return ""
+	}, nil
+}
+
+// smallBusinessOn reports whether the seller has declared to be a small
+// business on day.
+func smallBusinessOn(s store.AppSellerProfile, day time.Time) bool {
+	return s.SmallBusinessFrom != nil && !day.Before(*s.SmallBusinessFrom) &&
+		(s.SmallBusinessUntil == nil || !day.After(*s.SmallBusinessUntil))
+}
+
+// smallBusinessChanges reports whether the seller becomes or stops being a
+// small business between two days of first to last.
+func smallBusinessChanges(s store.AppSellerProfile, first, last time.Time) bool {
+	from, until := s.SmallBusinessFrom, s.SmallBusinessUntil
+	return from != nil && from.After(first) && !from.After(last) ||
+		until != nil && !until.Before(first) && until.Before(last)
+}
+
+// rateDates are the first and last day of which one must have a draft's rate,
+// and the pointer of the field they came from: the supply date, else the
+// supply period, else today in the tenant's time zone (pointer "").
+//
+// In Germany only the last day of a period counts. In Japan every day does: a
+// monthly invoice lists deliveries, each taxed at the rate of its own day, so
+// one that crosses a change of rates states both [NTA-FOOD-QA 問1-3, 問2-2]
+// (ADR 0024).
+func rateDates(t store.AppTenant, d *draft) (first, last time.Time, pointer string, err error) {
 	switch {
 	case d.SupplyDate != nil:
-		return *d.SupplyDate, "/supply_date", nil
+		return *d.SupplyDate, *d.SupplyDate, "/supply_date", nil
 	case d.SupplyPeriodEnd != nil:
-		return *d.SupplyPeriodEnd, "/supply_period_end", nil
+		first = *d.SupplyPeriodEnd
+		if t.Jurisdiction == "JP" && d.SupplyPeriodStart != nil {
+			first = *d.SupplyPeriodStart
+		}
+		return first, *d.SupplyPeriodEnd, "/supply_period_end", nil
 	case d.SupplyPeriodStart != nil:
-		return *d.SupplyPeriodStart, "/supply_period_start", nil
+		return *d.SupplyPeriodStart, *d.SupplyPeriodStart, "/supply_period_start", nil
 	}
 	today, err := tenantToday(t)
-	return today, "", err
+	return today, today, "", err
 }
 
 // tenantToday is today's date in the tenant's time zone, which decides
@@ -665,7 +759,7 @@ func linesFromInput(in []api.InvoiceLineInput) []draftLine {
 			UnitCode:          "C62",
 			UnitPrice:         decimal.RequireFromString(l.UnitPrice),
 			PriceBaseQuantity: decimal.NewFromInt(1),
-			TaxCategory:       "S",
+			TaxCategory:       invoicecalc.Standard,
 			TaxRate:           decimal.RequireFromString(l.TaxRate),
 			PeriodStart:       dateValue(l.PeriodStart),
 			PeriodEnd:         dateValue(l.PeriodEnd),

@@ -2,6 +2,7 @@ package invoicepdf
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,6 +81,15 @@ type locale struct {
 	rate                     func(decimal.Decimal) string
 	money                    func(l locale, d decimal.Decimal, minor int32, currency string) string
 	units                    map[string]string
+	// untaxed holds the categories without VAT that the jurisdiction has.
+	untaxed map[string]untaxedCategory
+}
+
+// untaxedCategory is how a page names a VAT category without VAT.
+type untaxedCategory struct {
+	line string // in place of the rate, on the line
+	row  string // in place of the rate, in the table of taxes
+	note string // before the reason, in the note
 }
 
 // Titles follow from the document type alone (ADR 0017, P4). "Gutschrift"
@@ -110,6 +120,10 @@ var locales = map[string]locale{
 		units: map[string]string{
 			"C62": "Stk.", "H87": "Stk.", "HUR": "Std.", "DAY": "Tag(e)", "MON": "Monat(e)",
 			"KGM": "kg", "MTR": "m", "LTR": "l", "MIN": "Min.",
+		},
+		untaxed: map[string]untaxedCategory{
+			"AE": {line: "§ 13b", row: "§ 13b UStG", note: "§ 13b UStG: "},
+			"E":  {line: "steuerfrei", row: "steuerfrei"},
 		},
 	},
 	"JP": {
@@ -145,11 +159,34 @@ var locales = map[string]locale{
 	},
 }
 
-// reducedRate is Japan's reduced consumption tax rate. Lines taxed at it are
-// marked ※ on a qualified invoice (NTA required item 3).
-var reducedRate = decimal.NewFromInt(8)
+// reducedRates are Japan's reduced consumption tax rates: 8%, and 1% on food
+// from April 2027 to March 2029. Lines taxed at them are marked on a qualified
+// invoice (NTA required item 3).
+var reducedRates = []decimal.Decimal{decimal.NewFromInt(8), decimal.NewFromInt(1)}
 
 const reducedMark = "※"
+
+// reducedMarks returns the mark of each reduced rate that lines use, in the
+// order of reducedRates. One mark serves while there is one rate. When a
+// document has both, for example a newspaper at 8% and food at 1%, each mark
+// names its rate. The NTA would accept one mark for both [NTA-FOOD-QA 問2-2];
+// two tell the reader which rate a marked line has (ADR 0024).
+func (l locale) reducedMarks(lines []Line) (marks []string, of func(rate decimal.Decimal) string) {
+	byRate := map[string]string{}
+	for _, r := range reducedRates {
+		if slices.ContainsFunc(lines, func(ln Line) bool { return ln.TaxRate.Equal(r) }) {
+			byRate[r.String()] = reducedMark
+			marks = append(marks, reducedMark)
+		}
+	}
+	if len(marks) > 1 {
+		for i, r := range reducedRates {
+			marks[i] += l.rate(r)
+			byRate[r.String()] = marks[i]
+		}
+	}
+	return marks, func(rate decimal.Decimal) string { return byRate[rate.String()] }
+}
 
 func buildView(in Input) (view, error) {
 	l, ok := locales[in.Jurisdiction]
@@ -222,12 +259,15 @@ func buildView(in Input) (view, error) {
 		add(l.orderRef, s)
 	}
 
-	marked := false
+	var marks []string
+	markOf := func(decimal.Decimal) string { return "" }
+	if jp {
+		marks, markOf = l.reducedMarks(in.Lines)
+	}
 	for i, ln := range in.Lines {
 		name := ln.Name
-		if jp && ln.TaxRate.Equal(reducedRate) {
-			name += " " + reducedMark
-			marked = true
+		if m := markOf(ln.TaxRate); m != "" {
+			name += " " + m
 		}
 		desc := ln.Description
 		if ln.PeriodStart != nil && ln.PeriodEnd != nil {
@@ -237,30 +277,55 @@ func buildView(in Input) (view, error) {
 			}
 			desc += p
 		}
+		rate := l.rate(ln.TaxRate)
+		if !taxed(ln.TaxCategory) {
+			c, ok := l.untaxed[ln.TaxCategory]
+			if !ok {
+				return view{}, fmt.Errorf("invoicepdf: unknown tax category %q", ln.TaxCategory)
+			}
+			rate = c.line
+		}
 		v.Lines = append(v.Lines, lineView{
 			Pos:         strconv.Itoa(i + 1),
 			Name:        name,
 			Description: desc,
 			Quantity:    l.quantity(ln.Quantity) + " " + l.unit(ln.UnitCode),
 			UnitPrice:   l.unitPrice(ln, in.MinorUnits),
-			TaxRate:     l.rate(ln.TaxRate),
+			TaxRate:     rate,
 			Net:         l.amount(ln.NetAmount, in.MinorUnits),
 		})
 	}
 
 	for _, b := range in.Breakdown {
+		if !taxed(b.TaxCategory) {
+			c, ok := l.untaxed[b.TaxCategory]
+			if !ok {
+				return view{}, fmt.Errorf("invoicepdf: unknown tax category %q", b.TaxCategory)
+			}
+			v.Taxes = append(v.Taxes, []string{c.row, money(b.TaxableAmount), "–"})
+			v.Notes = append(v.Notes, c.note+b.ExemptionReason)
+			continue
+		}
 		label := l.rate(b.TaxRate)
 		if jp {
 			label += "対象"
 		}
 		v.Taxes = append(v.Taxes, []string{label, money(b.TaxableAmount), money(b.TaxAmount)})
 	}
+	// Without any VAT there is no tax to break down, and the invoice must not
+	// state one (§ 14a Abs. 5 UStG, § 34a UStDV): one sum and the note say it all.
+	withTax := slices.ContainsFunc(in.Breakdown, func(b TaxSubtotal) bool { return taxed(b.TaxCategory) })
+	if !withTax {
+		v.Taxes = [][]string{}
+	}
 
 	addTotal := func(label string, d decimal.Decimal) {
 		v.Totals = append(v.Totals, total{pair: pair{label, money(d)}})
 	}
-	addTotal(l.netTotal, in.TaxExclusiveTotal)
-	addTotal(l.taxTotal, in.TaxTotal)
+	if withTax {
+		addTotal(l.netTotal, in.TaxExclusiveTotal)
+		addTotal(l.taxTotal, in.TaxTotal)
+	}
 	addTotal(l.grossTotal, in.TaxInclusiveTotal)
 	if in.PrepaidAmount.IsPositive() {
 		addTotal(l.prepaid, in.PrepaidAmount)
@@ -268,8 +333,8 @@ func buildView(in Input) (view, error) {
 	}
 	v.Totals[len(v.Totals)-1].Payable = true
 
-	if marked {
-		v.Notes = append(v.Notes, reducedMark+"は軽減税率対象")
+	if len(marks) > 0 {
+		v.Notes = append(v.Notes, strings.Join(marks, "・")+"は軽減税率対象")
 	}
 	if s := deref(in.PaymentTerms); s != "" {
 		v.Notes = append(v.Notes, l.paymentTerms+": "+s)
@@ -282,6 +347,9 @@ func buildView(in Input) (view, error) {
 	}
 	return v, nil
 }
+
+// taxed reports whether a line in the category has VAT.
+func taxed(category string) bool { return category == "" || category == "S" }
 
 func (l locale) partyLines(p Party, jurisdiction string, seller bool) []string {
 	var out []string

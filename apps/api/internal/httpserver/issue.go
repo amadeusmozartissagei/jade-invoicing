@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -264,7 +265,13 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 		}
 		partiesComplete(t, seller, buyer, &errs)
 		parties = []store.AppInvoiceParty{sellerParty(seller), buyerParty(buyer)}
-		needsXRechnung = xrechnungRequired(seller, buyer)
+		domestic := domesticB2B(seller, buyer)
+		if !domestic && d.Credits == nil {
+			reverseChargeRefused(d.Lines, &errs)
+		}
+		// A small business may always send another kind of invoice (§ 34a
+		// Satz 4 UStDV), so missing data never stops it.
+		needsXRechnung = domestic && !slices.ContainsFunc(d.Lines, func(l draftLine) bool { return l.TaxCategory == invoicecalc.Exempt })
 	} else if parties, err = q.ListInvoiceParties(ctx, []string{opts.partiesOf.String()}); err != nil {
 		// A void's credit note names the parties of the invoice it cancels,
 		// whatever changed since.
@@ -427,19 +434,33 @@ func partiesComplete(t store.AppTenant, s store.AppSellerProfile, c store.AppCus
 	need("/customer/country_code", c.CountryCode, "The customer's country")
 }
 
-// xrechnungRequired reports whether a German document can only be issued if it can
-// become an XRechnung (ADR 0020, X4): the case for which § 14 Abs. 2 UStG
-// demands an E-Rechnung, a supply between two businesses established in
-// Germany. The customer's country decides when nobody said where it is
-// established. A missing country counts as Germany: it has to be filled in
-// anyway, and this way the client hears of everything at once.
-func xrechnungRequired(s store.AppSellerProfile, c store.AppCustomer) bool {
+// domesticB2B reports whether a document is for a supply between two
+// businesses established in Germany. Then § 14 Abs. 2 UStG demands an
+// E-Rechnung, unless the seller is a small business, so it can only be issued
+// if it can become an XRechnung (ADR 0020, X4), and the VAT can be shifted to
+// the buyer (ADR 0024, T5). The customer's country decides when nobody said
+// where it is established. A missing country counts as Germany: it has to be
+// filled in anyway, and this way the client hears of everything at once.
+func domesticB2B(s store.AppSellerProfile, c store.AppCustomer) bool {
 	inGermany := func(country *string) bool { return country == nil || *country == "" || *country == "DE" }
 	established := inGermany(c.CountryCode)
 	if c.EstablishedInDe != nil {
 		established = *c.EstablishedInDe
 	}
 	return inGermany(s.CountryCode) && c.Kind == string(api.CustomerKindBusiness) && established
+}
+
+// reverseChargeRefused adds an error for each line under reverse charge of a
+// document that is not domesticB2B. Between countries other rules apply
+// (§ 14a Abs. 1, § 14 Abs. 7 UStG), which the platform does not check, and a
+// private person never owes the VAT.
+func reverseChargeRefused(lines []draftLine, errs *fieldErrors) {
+	for i, l := range lines {
+		if l.TaxCategory == invoicecalc.ReverseCharge {
+			errs.add(fmt.Sprintf("/lines/%d/tax_category", i), codeNotAllowed,
+				"Reverse charge (AE) is only supported between two businesses established in Germany.")
+		}
+	}
 }
 
 // eInvoiceFields says where a client sets the business terms that cii.Check
@@ -458,7 +479,7 @@ var eInvoiceFields = map[string]struct{ pointer, name string }{
 	"BT-43":  {"/seller_profile/contact_email", "The seller's email"},
 	"BT-84":  {"/seller_profile/iban", "The seller's IBAN"},
 	"BT-44":  {"/customer/name", "The customer's name"},
-	"BT-48":  {"/customer/vat_id", "The customer's VAT ID"},
+	"BT-48":  {"/customer/vat_id", "The customer's VAT ID or legal registration ID"},
 	"BT-49":  {"/customer/email", "The customer's email for invoices"},
 	"BT-52":  {"/customer/city", "The customer's city"},
 	"BT-53":  {"/customer/post_code", "The customer's post code"},

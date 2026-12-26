@@ -86,6 +86,39 @@ func germanDocument(documentType string) Document {
 	return d
 }
 
+// untaxedDocument is germanDocument with every line in a category without VAT.
+func untaxedDocument(documentType, category string) Document {
+	d := germanDocument(documentType)
+	for i := range d.Lines {
+		d.Lines[i].TaxCategory, d.Lines[i].TaxRate = category, num("0.00")
+	}
+	d.Breakdowns = []store.AppInvoiceTaxBreakdown{{TaxCategory: category, TaxRate: num("0.00"), TaxableAmount: num("231.52"), TaxAmount: num("0")}}
+	d.Invoice.TaxTotal, d.Invoice.TaxInclusiveTotal, d.Invoice.AmountDue = num("0"), num("231.52"), num("159.79")
+	return d
+}
+
+// partlyReverseCharge is germanDocument with VAT on the second line only.
+func partlyReverseCharge(documentType string) Document {
+	d := germanDocument(documentType)
+	d.Lines[0].TaxCategory, d.Lines[0].TaxRate = "AE", num("0.00")
+	d.Breakdowns[0] = store.AppInvoiceTaxBreakdown{TaxCategory: "AE", TaxRate: num("0.00"), TaxableAmount: num("200.00"), TaxAmount: num("0")}
+	d.Invoice.TaxTotal, d.Invoice.TaxInclusiveTotal, d.Invoice.AmountDue = num("2.21"), num("233.73"), num("162.00")
+	return d
+}
+
+// samples are the documents that the validators see as the drain makes them,
+// by file name.
+func samples() map[string]Document {
+	return map[string]Document{
+		"document-invoice":                    germanDocument("invoice"),
+		"document-credit_note":                germanDocument("credit_note"),
+		"document-corrected_invoice":          germanDocument("corrected_invoice"),
+		"document-reverse_charge":             untaxedDocument("invoice", "AE"),
+		"document-reverse_charge_credit_note": partlyReverseCharge("credit_note"),
+		"document-small_business":             untaxedDocument("invoice", "E"),
+	}
+}
+
 // Criterion 2: every column reaches the field it belongs to.
 func TestDocumentAsCII(t *testing.T) {
 	want := cii.Document{
@@ -185,9 +218,9 @@ func poppler(t *testing.T, pdf []byte, tool string, args ...string) string {
 // needs: contacts, trading names, and the buyer's register number.
 func TestPDFAndItsXMLShowTheSame(t *testing.T) {
 	r := renderer(t)
-	for _, typ := range []string{"invoice", "credit_note", "corrected_invoice"} {
-		t.Run(typ, func(t *testing.T) {
-			pdf, checkedWith, err := germanDocument(typ).pdf(t.Context(), r)
+	for name, doc := range samples() {
+		t.Run(name, func(t *testing.T) {
+			pdf, checkedWith, err := doc.pdf(t.Context(), r)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,7 +244,7 @@ func TestPDFAndItsXMLShowTheSame(t *testing.T) {
 				"BilledQuantity": german, "ChargeAmount": german, "BasisQuantity": german, "LineTotalAmount": german,
 				"BasisAmount": german, "CalculatedAmount": german, "TaxBasisTotalAmount": german, "GrandTotalAmount": german,
 				"TotalPrepaidAmount": german, "DuePayableAmount": german, "RateApplicablePercent": german,
-				"DateTimeString": day,
+				"ExemptionReason": plain, "DateTimeString": day,
 			}
 			notOnThePage := []string{string(cii.EN16931), "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0", "HRB 000000"}
 			dec, element, seen := xml.NewDecoder(strings.NewReader(attached)), "", 0
@@ -230,13 +263,21 @@ func TestPDFAndItsXMLShowTheSame(t *testing.T) {
 					if show == nil || slices.Contains(notOnThePage, value) {
 						continue
 					}
+					// Without VAT the page says so in words, not as a rate or tax
+					// of zero (ADR 0024).
+					if element == "RateApplicablePercent" && value == "0" || element == "CalculatedAmount" && value == "0.00" {
+						continue
+					}
 					seen++
 					if want := strings.Join(strings.Fields(show(value)), ""); !strings.Contains(page, want) {
 						t.Errorf("%s %q is in the XML, but %q is not on the page", element, value, want)
 					}
 				}
 			}
-			if seen < 50 {
+			if strings.Contains(page, "0%") {
+				t.Error("the page shows a rate of 0%")
+			}
+			if seen < 45 {
 				t.Errorf("only %d values compared", seen)
 			}
 		})
@@ -303,15 +344,14 @@ func TestWriteDocumentSamples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, typ := range []string{"invoice", "credit_note", "corrected_invoice"} {
-		d := germanDocument(typ)
+	for name, d := range samples() {
 		if xmlDir != "" {
 			b, err := cii.Write(cii.XRechnung, d.CII())
-			write(filepath.Join(xmlDir, "valid", "document-"+typ+".xml"), b, err)
+			write(filepath.Join(xmlDir, "valid", name+".xml"), b, err)
 		}
 		if pdfDir != "" {
 			b, _, err := d.pdf(t.Context(), renderer(t))
-			write(filepath.Join(pdfDir, "zugferd", "document-"+typ+".pdf"), b, err)
+			write(filepath.Join(pdfDir, "zugferd", name+".pdf"), b, err)
 		}
 	}
 }

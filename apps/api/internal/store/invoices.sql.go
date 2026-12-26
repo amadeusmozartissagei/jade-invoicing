@@ -548,7 +548,7 @@ select exists (
     and tax_category = $2
     and rate = $3
     and valid_from <= $4::date
-    and (valid_to is null or valid_to >= $4::date)
+    and (valid_to is null or valid_to >= $5::date)
 )::boolean as valid
 `
 
@@ -556,17 +556,19 @@ type RateIsValidParams struct {
 	Jurisdiction string
 	TaxCategory  string
 	Rate         decimal.Decimal
-	OnDate       time.Time
+	LastDay      time.Time
+	FirstDay     time.Time
 }
 
-// A line's rate must be valid for the jurisdiction on the supply date
-// (data-model.md, "tax_rates").
+// A line's rate must be valid for the jurisdiction on some day of the given
+// range, which is one day for a supply date (data-model.md, "tax_rates").
 func (q *Queries) RateIsValid(ctx context.Context, arg RateIsValidParams) (bool, error) {
 	row := q.db.QueryRow(ctx, rateIsValid,
 		arg.Jurisdiction,
 		arg.TaxCategory,
 		arg.Rate,
-		arg.OnDate,
+		arg.LastDay,
+		arg.FirstDay,
 	)
 	var valid bool
 	err := row.Scan(&valid)

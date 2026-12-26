@@ -59,6 +59,6 @@ for f in "$SAMPLES"/invalid/*.xml; do
 	fi
 done
 # Fewer means a test did not write them.
-[ "$good" -ge 17 ] && [ "$bad" -ge 26 ] || fail "only $good accepted and $bad rejected as expected"
+[ "$good" -ge 30 ] && [ "$bad" -ge 33 ] || fail "only $good accepted and $bad rejected as expected"
 [ $status -eq 0 ] && echo "validate-xml: $good accepted, $bad rejected by the expected rule"
 exit $status

@@ -7,10 +7,11 @@ package store
 
 import (
 	"context"
+	"time"
 )
 
 const getSellerProfile = `-- name: GetSellerProfile :one
-select tenant_id, legal_name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, tax_number, jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name, created_at, updated_at from app.seller_profiles where tenant_id = app.current_tenant_id()
+select tenant_id, legal_name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, tax_number, jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name, created_at, updated_at, small_business_from, small_business_until from app.seller_profiles where tenant_id = app.current_tenant_id()
 `
 
 func (q *Queries) GetSellerProfile(ctx context.Context) (AppSellerProfile, error) {
@@ -38,6 +39,8 @@ func (q *Queries) GetSellerProfile(ctx context.Context) (AppSellerProfile, error
 		&i.AccountName,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SmallBusinessFrom,
+		&i.SmallBusinessUntil,
 	)
 	return i, err
 }
@@ -46,11 +49,13 @@ const putSellerProfile = `-- name: PutSellerProfile :one
 insert into app.seller_profiles (
   tenant_id, legal_name, trading_name, address_line1, address_line2, address_line3,
   city, post_code, country_subdivision, country_code, vat_id, tax_number,
-  jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name
+  jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name,
+  small_business_from, small_business_until
 ) values (
   app.current_tenant_id(), $1, $2, $3, $4, $5,
   $6, $7, $8, $9, $10, $11,
-  $12, $13, $14, $15, $16, $17, $18
+  $12, $13, $14, $15, $16, $17, $18,
+  $19, $20
 )
 on conflict (tenant_id) do update set
   legal_name             = excluded.legal_name,
@@ -70,8 +75,10 @@ on conflict (tenant_id) do update set
   contact_email          = excluded.contact_email,
   iban                   = excluded.iban,
   bic                    = excluded.bic,
-  account_name           = excluded.account_name
-returning tenant_id, legal_name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, tax_number, jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name, created_at, updated_at
+  account_name           = excluded.account_name,
+  small_business_from    = excluded.small_business_from,
+  small_business_until   = excluded.small_business_until
+returning tenant_id, legal_name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, tax_number, jp_registration_number, contact_name, contact_phone, contact_email, iban, bic, account_name, created_at, updated_at, small_business_from, small_business_until
 `
 
 type PutSellerProfileParams struct {
@@ -93,6 +100,8 @@ type PutSellerProfileParams struct {
 	Iban                 *string
 	Bic                  *string
 	AccountName          *string
+	SmallBusinessFrom    *time.Time
+	SmallBusinessUntil   *time.Time
 }
 
 // Replaces every field (PUT): a field the client omits becomes null. The
@@ -118,6 +127,8 @@ func (q *Queries) PutSellerProfile(ctx context.Context, arg PutSellerProfilePara
 		arg.Iban,
 		arg.Bic,
 		arg.AccountName,
+		arg.SmallBusinessFrom,
+		arg.SmallBusinessUntil,
 	)
 	var i AppSellerProfile
 	err := row.Scan(
@@ -142,6 +153,8 @@ func (q *Queries) PutSellerProfile(ctx context.Context, arg PutSellerProfilePara
 		&i.AccountName,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SmallBusinessFrom,
+		&i.SmallBusinessUntil,
 	)
 	return i, err
 }

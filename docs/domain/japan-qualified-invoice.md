@@ -37,7 +37,19 @@ There is no prescribed layout. An electronic record (電子インボイス) may 
 
 [NTA-EN p.3]
 
-**Food is taxed at 1% from 1 April 2027 to 31 March 2029** (0.78% consumption tax, 0.22% local consumption tax), instead of 8%. Food sold at 8% up to 31 March 2027 and returned after it is returned at 8%. [NTA-FOOD-QA 問1-5] The rate table and the PDF's reduced-rate mark do not know 1% yet (ADR 0019, follow-ups).
+### Food at 1% from April 2027 to March 2029
+
+**Food is taxed at 1% from 1 April 2027 to 31 March 2029** (0.78% consumption tax, 0.22% local consumption tax), instead of 8%. All points below are from [NTA-FOOD-QA], read on 2026-12-26.
+
+- **What it covers.** The same food and drink that is at 8% today. [問1-1, 問1-2]
+- **Newspapers stay at 8%.** They are the other group at the reduced rate (under a subscription, published at least twice a week). [問1-1]
+- **The day of supply decides**, for goods the delivery, not the day of the contract or the payment. [問1-3]
+- **Some food stays at 8% after 1 April 2027:** subscriptions agreed before 1 January 2027 and paid before 1 April 2027, and mail orders under terms offered before 1 January 2027 and ordered before 1 April 2027. [問1-6]
+- **No transitional rule at the end.** Food supplied from 1 April 2029 is at 8% again. [問1-8]
+- **Returns** keep the rate of the sale: food sold at 8% up to 31 March 2027 and returned after it is returned at 8%. [問1-5]
+- **On the invoice:** the rate 1% and the tax at 1% are stated like those of any other rate. The note that an item is at the reduced rate is enough; it need not say 1%. [問2-1]
+- **Both rates on one invoice.** A monthly invoice, for example from 16 March to 15 April 2027, may list items at 1%, 8%, and 10%, with totals per rate. The NTA's example uses the same mark for 1% and 8%. [問2-2]
+- **A tax of zero.** When the tax at 1% rounds to zero, the invoice states `0円`. It is rounded once per rate per invoice, as always. [問2-4]
 
 ## Rounding rule (端数処理)
 
@@ -82,6 +94,7 @@ These affect buyers and small issuers. The platform mainly needs them for report
 ## Design implications
 
 - **Store amounts in yen as integers.** JPY has no minor unit.
+- **8% and 1% are both valid from April 2027 to March 2029.** The platform cannot tell food from a newspaper, so the seller states the rate (ADR 0024).
 - **Tax engine:** group lines by rate, sum per rate, compute tax per rate, round once per rate with a rounding mode set per tenant. Test that per-line rounding is never used.
 - **Validate registration numbers** as `T` + 13 digits. Checking a corporate number's check digit or querying the NTA announcement site is a follow-up (see open questions).
 - **Document types:** qualified invoice, simplified qualified invoice, return invoice, corrected invoice. Issued documents are immutable; a correction is a new document that references the original.

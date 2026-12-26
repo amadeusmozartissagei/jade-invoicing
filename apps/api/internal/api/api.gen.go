@@ -273,12 +273,18 @@ func (e InvoiceFileStatus) Valid() bool {
 
 // Defines values for InvoiceLineInputTaxCategory.
 const (
-	S InvoiceLineInputTaxCategory = "S"
+	AE InvoiceLineInputTaxCategory = "AE"
+	E  InvoiceLineInputTaxCategory = "E"
+	S  InvoiceLineInputTaxCategory = "S"
 )
 
 // Valid indicates whether the value is a known member of the InvoiceLineInputTaxCategory enum.
 func (e InvoiceLineInputTaxCategory) Valid() bool {
 	switch e {
+	case AE:
+		return true
+	case E:
+		return true
 	case S:
 		return true
 	default:
@@ -489,7 +495,8 @@ type Customer struct {
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
 	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+	// business. It also decides whether reverse charge is possible. When null, `country_code`
 	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
@@ -554,7 +561,8 @@ type CustomerCreate struct {
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
 	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+	// business. It also decides whether reverse charge is possible. When null, `country_code`
 	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
@@ -617,7 +625,8 @@ type CustomerFields struct {
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
 	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+	// business. It also decides whether reverse charge is possible. When null, `country_code`
 	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
@@ -979,7 +988,7 @@ type InvoiceLine struct {
 
 	// TaxRate Percentage as a decimal string; must be a valid rate for the jurisdiction on the supply date
 	//
-	// Examples: 19, 7, 10, 8
+	// Examples: 19, 7, 10, 8, 1, 0
 	TaxRate  TaxRate `json:"tax_rate"`
 	UnitCode string  `json:"unit_code"`
 
@@ -1009,7 +1018,15 @@ type InvoiceLineInput struct {
 	// Quantity BT-129; greater than 0
 	Quantity Quantity `json:"quantity"`
 
-	// TaxCategory BT-151; only standard-rated in phase 1
+	// TaxCategory BT-151. `S`: taxed at `tax_rate`, the only category in Japan.
+	// `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
+	// `tax_rate` is `0`. Only between two businesses established in
+	// Germany, and the customer needs a VAT ID or legal registration
+	// ID.
+	// `E`: exempt because the seller is a small business (§ 19 UStG) on
+	// the supply date, as the seller profile says; `tax_rate` is `0`.
+	// Then every line is `E`, and at any other time none is.
+	// A credit note uses the categories of the invoice it credits.
 	TaxCategory *InvoiceLineInputTaxCategory `json:"tax_category,omitempty"`
 
 	// TaxRate BT-152
@@ -1022,7 +1039,15 @@ type InvoiceLineInput struct {
 	UnitPrice Quantity `json:"unit_price"`
 }
 
-// InvoiceLineInputTaxCategory BT-151; only standard-rated in phase 1
+// InvoiceLineInputTaxCategory BT-151. `S`: taxed at `tax_rate`, the only category in Japan.
+// `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
+// `tax_rate` is `0`. Only between two businesses established in
+// Germany, and the customer needs a VAT ID or legal registration
+// ID.
+// `E`: exempt because the seller is a small business (§ 19 UStG) on
+// the supply date, as the seller profile says; `tax_rate` is `0`.
+// Then every line is `E`, and at any other time none is.
+// A credit note uses the categories of the invoice it credits.
 type InvoiceLineInputTaxCategory string
 
 // InvoiceList defines model for InvoiceList.
@@ -1211,6 +1236,17 @@ type SellerProfile struct {
 	// PostCode BT-38
 	PostCode nullable.Nullable[string] `json:"post_code,omitempty"`
 
+	// SmallBusinessFrom Germany only: the first day on which the seller is a small
+	// business (Kleinunternehmer, § 19 UStG); `null` when it is none.
+	// Supplies from this day on are exempt, so every line needs
+	// `tax_category` `E`. The supply date decides, not the issue date.
+	SmallBusinessFrom nullable.Nullable[openapi_types.Date] `json:"small_business_from,omitempty"`
+
+	// SmallBusinessUntil The last day on which the seller is a small business; `null`
+	// while it is one. Keep both dates after the status has ended:
+	// supplies made before are still invoiced without VAT.
+	SmallBusinessUntil nullable.Nullable[openapi_types.Date] `json:"small_business_until,omitempty"`
+
 	// TaxNumber BT-32, German Steuernummer
 	TaxNumber nullable.Nullable[string] `json:"tax_number,omitempty"`
 
@@ -1269,6 +1305,17 @@ type SellerProfileFields struct {
 	// PostCode BT-38
 	PostCode nullable.Nullable[string] `json:"post_code,omitempty"`
 
+	// SmallBusinessFrom Germany only: the first day on which the seller is a small
+	// business (Kleinunternehmer, § 19 UStG); `null` when it is none.
+	// Supplies from this day on are exempt, so every line needs
+	// `tax_category` `E`. The supply date decides, not the issue date.
+	SmallBusinessFrom nullable.Nullable[openapi_types.Date] `json:"small_business_from,omitempty"`
+
+	// SmallBusinessUntil The last day on which the seller is a small business; `null`
+	// while it is one. Keep both dates after the status has ended:
+	// supplies made before are still invoiced without VAT.
+	SmallBusinessUntil nullable.Nullable[openapi_types.Date] `json:"small_business_until,omitempty"`
+
 	// TaxNumber BT-32, German Steuernummer
 	TaxNumber nullable.Nullable[string] `json:"tax_number,omitempty"`
 
@@ -1296,7 +1343,7 @@ type TaxBreakdown struct {
 
 	// TaxRate Percentage as a decimal string; must be a valid rate for the jurisdiction on the supply date
 	//
-	// Examples: 19, 7, 10, 8
+	// Examples: 19, 7, 10, 8, 1, 0
 	TaxRate TaxRate `json:"tax_rate"`
 
 	// TaxableAmount Money as a decimal string with at most the currency's minor units (EUR 2, JPY 0). Negative only where
@@ -1309,7 +1356,7 @@ type TaxBreakdown struct {
 
 // TaxRate Percentage as a decimal string; must be a valid rate for the jurisdiction on the supply date
 //
-// Examples: 19, 7, 10, 8
+// Examples: 19, 7, 10, 8, 1, 0
 type TaxRate = string
 
 // Tenant defines model for Tenant.
