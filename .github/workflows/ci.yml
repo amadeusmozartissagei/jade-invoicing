@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # A vulnerability in a dependency can become known without a push here.
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
