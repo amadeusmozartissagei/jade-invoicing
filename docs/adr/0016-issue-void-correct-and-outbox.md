@@ -1,6 +1,6 @@
 # 0016. Issuing, voiding, and correcting documents, and the event outbox
 
-- **Status:** Proposed (implemented; waiting for the owner's review of the choices below)
+- **Status:** Proposed (implemented; waiting for the owner's review of the choices below). [ADR 0019](0019-correctness-and-recovery.md), R3, amends the dates in I5 for Japan.
 - **Date:** 2026-11-21
 - **Decided by:** The AI coding agent, inside the design Hamza Pratama (owner) accepted in ADR 0007 (D4 void, D5 party copies, D6 numbering, D10 corrections), ADR 0008 (API), and ADR 0009 (webhooks). The choices here are the ones those ADRs left open. Each has the alternative that was considered.
 

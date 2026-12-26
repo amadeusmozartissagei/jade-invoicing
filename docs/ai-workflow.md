@@ -344,3 +344,13 @@ One of several agents that worked at the same time, each in its own worktree wit
 - **Files that must fail paid off.** Mustang ended with "valid" and exit code 0 for two of the broken files. The check now reads the verdict of each part.
 - **Not strictly test-first.** The tests and the code of `internal/zugferd` were written together. The mutation check covers for that: 35 mutations, and three showed cases the tests lacked. Two more cannot change the result.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-26: Slice 1, correctness and recovery (ADR 0019)
+
+Another of the agents that worked at the same time, in its own worktree with a written brief. The brief named the six defects and what each fix must reach; the agent chose how, wrote the acceptance criteria first, and made the decisions Hamza had delegated.
+
+- **A fix that would have caused a new bug.** Running reads as `repeatable read` is the known answer to mixed versions. It would have made two requests of the same API key fail each other, because every request also recorded the key's use. The agent wrote a test for that case before changing the isolation level.
+- **A source changed the design.** The brief asked for the return date on Japanese credit notes. The tax agency's Q&A also says that a return keeps the original's tax rate. The rate check used the credit note's own date, so with the corrected date it would refuse the right rate once food goes from 8% to 1% in April 2027. That rate change turned up in the same search; the rate table does not have it yet, and the ADR lists it as a follow-up.
+- **Tests that prove nothing.** Two checks looked fine and were not. A run without the database address skipped every test and reported "ok". The first mutation run counted failures that came from files missing in the copies, not from the mutations; it was stopped and repeated with a baseline that had to pass first.
+- **Mutation check.** 33 mutations. One showed a test too weak to notice that a bad argument was accepted. One cannot change the outcome.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.

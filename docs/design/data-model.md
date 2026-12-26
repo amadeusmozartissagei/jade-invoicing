@@ -37,6 +37,7 @@ erDiagram
   invoices ||--o{ invoice_tax_breakdowns : "VAT per rate"
   invoices ||--o{ invoice_parties : "seller, buyer at issue"
   invoices ||--o{ invoice_files : "PDF, XML"
+  invoices ||--o{ invoice_file_jobs : "files not made yet"
   invoices ||--o{ payments : receives
   invoices |o--o{ invoices : "credit note refers to"
   tenants ||--o{ events : emits
@@ -176,10 +177,10 @@ Invoices, credit notes, and corrected invoices (D3).
 | `sequence_value`, `number` | BT-1 | Null while draft. `unique (tenant_id, number)`, `unique (series_id, sequence_value)` |
 | `jurisdiction`, `currency` | BT-5 | Copied from the tenant at creation |
 | `issue_date` | BT-2 | Set at issue, in the tenant's time zone |
-| `supply_date` | BT-72 | Or the period below. Japan's 取引年月日 |
+| `supply_date` | BT-72 | Or the period below. Japan's 取引年月日. On a Japanese credit note the date of the return, 返還等の年月日; the original sale's date is the preceding invoice's (ADR 0019) |
 | `supply_period_start`, `supply_period_end` | BT-73, BT-74 | For monthly collective invoices [BMF-FAQ Q7b] |
 | `due_date` | BT-9 | |
-| `buyer_reference` | BT-10 | |
+| `buyer_reference` | BT-10 | A German document without one gets `-` at issue (ADR 0019) |
 | `order_reference` | BT-13 | |
 | `note` | BT-22 | |
 | `payment_terms` | BT-20 | |
@@ -249,7 +250,18 @@ Two rows per issued invoice (D5): `role` = `seller` or `buyer`, PK `(invoice_id,
 | `content_type`, `byte_size` | |
 | `sha256` | bytea. The archived file is never regenerated; the hash proves it is unchanged |
 
-How and when the PDF is rendered is decided with the Typst spike (ADR 0006).
+Rendered by a queue job after issue (ADR 0017).
+
+### `invoice_file_jobs` (S, I, U: `status` only, D)
+
+One row per file that an issued document will have, from issue until the file exists (ADR 0019).
+
+| Column | Notes |
+|---|---|
+| `invoice_id`, `kind` | Primary key. The same kinds as `invoice_files` |
+| `status` | `pending`: a message in the kind's queue will make the file. `failed`: all attempts are used; `cmd/admin requeue-files` sets it back to `pending` with a new message |
+
+The row is deleted in the transaction that inserts the `invoice_files` row, and a file that exists counts as ready whatever its job says. The cause of a failure is in the server's log only.
 
 ### `payments` (S, I)
 
@@ -324,7 +336,7 @@ The signature scheme, retry schedule, and payload format are in [api.md](api.md#
 | `request_id` | Links to the API logs |
 | `details` | jsonb. **No personal data**, so an erasure never has to edit the audit log |
 
-Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, webhook endpoint changes. Reads are not audited in phase 1.
+Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, webhook endpoint changes, a failed file queued again (`invoice_file.requeue`, ADR 0019). Reads are not audited in phase 1.
 
 ## Invoice lifecycle
 
@@ -339,8 +351,8 @@ stateDiagram-v2
 ```
 
 - **Drafts** have no number and no legal effect. They can be edited or deleted.
-- **Issue** checks completeness (seller profile, customer, supply date, at least one line, valid rates), assigns the number, computes and stores the totals and breakdown, copies the parties, and sets `retention_until`. A credit note is issued the same way and gets its number from the series the tenant chooses.
-- **Void (D4)** creates and issues a credit note for the full amount that refers to the original, then sets the original to `voided`, all in one transaction. A partial credit note leaves the original `issued`.
+- **Issue** checks completeness (seller profile, customer, supply date, at least one line, valid rates), assigns the number, computes and stores the totals and breakdown, copies the parties, and sets `retention_until`. A credit note is issued the same way and gets its number from the series the tenant chooses. In Japan it needs a supply date of its own, the date of the return, and its rates must be rates of the invoice it credits (ADR 0019).
+- **Void (D4)** creates and issues a credit note for the full amount that refers to the original, then sets the original to `voided`, all in one transaction. The credit note repeats the original's supply date, except in Japan, where it is the day of the void (ADR 0019). A partial credit note leaves the original `issued`.
 - **Correct (D10)** starts as a draft of type `corrected_invoice` with `preceding_invoice_id` set, edited like any draft, and restating all items. Issuing it locks the original, checks that it is still `issued`, gives the correction its own number, and sets the original to `corrected`, all in one transaction. A corrected invoice can itself be voided or corrected again.
 - **Rules checked in Go at issue:** a credit note may only refer to an `issued` invoice or corrected invoice (not a credit note, a draft, or a voided or corrected document), and all credit notes for one invoice together may not exceed its `tax_inclusive_total`. In phase 1 an invoice that already has payments or credit notes cannot be corrected, because carrying them over to the correction is not designed yet.
 - **Japan:** the PDF titles a credit note 適格返還請求書 (return invoice), which is for returns, discounts, and rebates. An error is fixed with a corrected invoice (修正した適格請求書) that either restates all items or states the corrected items, and in both cases shows its link to the original [NTA-QA-FULL 問33]. A plain new invoice after a void is not one of those methods ([japan-qualified-invoice.md](../domain/japan-qualified-invoice.md#other-documents-the-issuer-must-handle)). D10 implements the first method: restate all items and refer to the original.
@@ -366,7 +378,7 @@ The issue transaction, in order (as built in ADR 0016):
 2. Check the preceding document, completeness, and the rates; compute and write the totals and breakdown; copy the parties.
 3. `update app.number_series set next_value = next_value + 1 where id = $2 returning next_value - 1`: take the next number. The row stays locked until commit, so concurrent issues on the same series queue up here. Taking it after the computation keeps that wait short.
 4. Update the invoice to `issued` with the number.
-5. Insert the event, the webhook deliveries, the `pgmq` messages, and the audit entry.
+5. Insert the event, the webhook deliveries, the file jobs, the `pgmq` messages, and the audit entry.
 6. Commit.
 
 If anything fails, the transaction rolls back, including the counter, so **numbers have no gaps and no duplicates**. Issues on one series are serialized for the few milliseconds of the transaction, which is far beyond what the free tier will ever carry.

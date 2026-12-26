@@ -1,6 +1,6 @@
 # 0015. Invoice drafts and the tax engine
 
-- **Status:** Proposed (implemented; waiting for the owner's review of the choices below)
+- **Status:** Proposed (implemented; waiting for the owner's review of the choices below). [ADR 0019](0019-correctness-and-recovery.md) amends the rate check of Japanese credit notes (R3) and C4 (R7).
 - **Date:** 2026-11-21
 - **Decided by:** The AI coding agent, inside the design Hamza Pratama (owner) already accepted in ADR 0007 (data model, D1 to D10) and ADR 0008 (API, A1 to A8). The choices listed here are the ones those ADRs left open. Each has the alternative that was considered, so the owner can change any of them.
 
