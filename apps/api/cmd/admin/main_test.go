@@ -26,6 +26,11 @@ func TestRunRejectsBeforeConnecting(t *testing.T) {
 		if code := run(t.Context(), args, &stdout, &stderr, noEnv); code != 2 {
 			t.Errorf("%s: exit %d, want 2 (stderr %q)", name, code, stderr.String())
 		}
+		// A missing database URL exits with 2 as well. It must not hide that
+		// a bad argument was accepted.
+		if got, want := strings.Contains(stderr.String(), "DATABASE_URL is not set"), strings.Contains(name, "database"); got != want {
+			t.Errorf("%s: stops at the database URL = %v, want %v (stderr %q)", name, got, want, stderr.String())
+		}
 		if stdout.Len() != 0 {
 			t.Errorf("%s: wrote to stdout: %q", name, stdout.String())
 		}
