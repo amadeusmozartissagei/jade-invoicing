@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/admin"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/apikey"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/dbtest"
@@ -111,6 +113,53 @@ func TestCreateTenant(t *testing.T) {
 		c.TenantID, secret).Scan(&leaks)
 	if err != nil || leaks != 0 {
 		t.Errorf("secret found in audit log (%d rows, err %v)", leaks, err)
+	}
+}
+
+// ADR 0026, criterion 14. TestTheOperatorCanReplaceTheLastKey in httpserver
+// uses such a key.
+func TestCreateKey(t *testing.T) {
+	pool := dbtest.AdminPool(t)
+	ctx := t.Context()
+	first, err := admin.CreateTenant(ctx, pool, admin.TenantInput{
+		Name: "Test " + t.Name(), Jurisdiction: "DE", Timezone: "Europe/Berlin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// As many active keys as the API allows, all lost.
+	if _, err := pool.Exec(ctx, `
+		insert into app.api_keys (tenant_id, name, prefix, secret_hash)
+		select $1::uuid, 'lost', left(md5($1::text || n), 12), sha256('x') from generate_series(2, 20) n`, first.TenantID); err != nil {
+		t.Fatal(err)
+	}
+
+	expires := time.Now().Add(24 * time.Hour).Truncate(time.Microsecond)
+	c, err := admin.CreateKey(ctx, pool, admin.KeyInput{TenantID: first.TenantID, Name: "replacement", ExpiresAt: &expires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, secret, ok := apikey.Parse(c.Key)
+	if !ok || c.TenantID != first.TenantID {
+		t.Fatalf("created %+v", c)
+	}
+	var stored, audited int
+	hash := apikey.Hash(secret)
+	err = pool.QueryRow(ctx, `select
+		(select count(*) from app.api_keys where id = $1 and tenant_id = $2 and prefix = $3 and secret_hash = $4
+		   and name = 'replacement' and expires_at = $5 and revoked_at is null),
+		(select count(*) from app.audit_log where tenant_id = $2 and subject_id = $1 and action = 'api_key.create'
+		   and actor_type = 'system' and details = jsonb_build_object('name', 'replacement', 'prefix', $3::text))`,
+		c.APIKeyID, first.TenantID, prefix, hash[:], expires).Scan(&stored, &audited)
+	if err != nil || stored != 1 || audited != 1 {
+		t.Errorf("stored %d, audited %d, err %v; want 1, 1", stored, audited, err)
+	}
+
+	if _, err := admin.CreateKey(ctx, pool, admin.KeyInput{TenantID: uuid.New(), Name: "x"}); err == nil || !strings.Contains(err.Error(), "no tenant") {
+		t.Errorf("unknown tenant: err = %v, want one that says so", err)
+	}
+	if _, err := admin.CreateKey(ctx, pool, admin.KeyInput{TenantID: first.TenantID}); err == nil {
+		t.Error("a key without a name was created")
 	}
 }
 

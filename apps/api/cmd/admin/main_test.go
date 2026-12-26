@@ -19,6 +19,12 @@ func TestRunRejectsBeforeConnecting(t *testing.T) {
 		"requeue of a malformed ID": {"requeue-files", "-invoice", "42"},
 		"requeue extra argument":    {"requeue-files", "-all", "oops"},
 		"requeue without database":  {"requeue-files", "-all"},
+		"key without a tenant":      {"create-key", "-name", "x"},
+		"key of a malformed tenant": {"create-key", "-tenant", "42", "-name", "x"},
+		"key without a name":        {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e"},
+		"key that expired":          {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e", "-name", "x", "-expires-in", "-1h"},
+		"key extra argument":        {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e", "-name", "x", "oops"},
+		"key without database":      {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e", "-name", "x"},
 		"no database url":           {"create-tenant", "-name", "x", "-jurisdiction", "DE", "-timezone", "Europe/Berlin"},
 	}
 	for name, args := range cases {

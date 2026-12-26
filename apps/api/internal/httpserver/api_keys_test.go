@@ -336,3 +336,21 @@ func TestRevokedKeyManagesNoKeys(t *testing.T) {
 		})
 	}
 }
+
+// ADR 0026, criterion 14: what cmd/admin create-key makes is a key like any
+// other, also when no key of the tenant works any more.
+func TestTheOperatorCanReplaceTheLastKey(t *testing.T) {
+	s := newDBServer(t)
+	c := s.tenant(t, "DE")
+	s.exec(t, `update app.api_keys set expires_at = now() - interval '1 minute' where id = $1`, c.APIKeyID)
+	if s.works(t, c.Key) {
+		t.Fatal("the expired key still works")
+	}
+	replacement, err := admin.CreateKey(t.Context(), s.admin, admin.KeyInput{TenantID: c.TenantID, Name: "replacement"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.works(t, replacement.Key) || s.works(t, c.Key) {
+		t.Error("want the new key to work and the old one not to")
+	}
+}
