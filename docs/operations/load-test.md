@@ -23,6 +23,7 @@ Requests start at a fixed rate, whether or not the earlier ones have their answe
 - **Machine:** a laptop with an Intel Core i7-12700H (20 threads), 16 GB of memory, Windows 11, and native Postgres 17. The API, the database, and the load all ran on it.
 - **Settings:** 4 database connections, as in production. Each rate ran for 5 seconds. There were no errors.
 - **Not included:** Vercel, TLS, Supabase's connection pooler, and rendering files.
+- **Left out of the tables:** reading and listing at 200 a second without a network, and at 10 and 20 a second with one. The server kept up in all of them.
 
 ### Without a network
 
