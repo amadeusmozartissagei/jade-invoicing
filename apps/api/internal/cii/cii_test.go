@@ -403,6 +403,19 @@ func TestExemptionReason(t *testing.T) {
 	if got := cii.ExemptionReason("AE"); got != "Steuerschuldnerschaft des Leistungsempfängers" {
 		t.Errorf("reason for AE = %q", got)
 	}
+	// Criterion 18: the VATEX list has no code for small businesses.
+	const small = "Steuerbefreiung für Kleinunternehmer (§ 19 UStG)"
+	n = parse(t, write(t, cii.XRechnung, untaxed("E")))
+	for path, want := range map[string]string{
+		breakdown + "/ram:CategoryCode": "E", breakdown + "/ram:ExemptionReason": small, breakdown + "/ram:ExemptionReasonCode": "",
+	} {
+		if got := strings.Join(n.find(path), "|"); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+	if got := cii.ExemptionReason("E"); got != small {
+		t.Errorf("reason for E = %q", got)
+	}
 	if got := cii.ExemptionReason("S"); got != "" {
 		t.Errorf("reason for S = %q", got)
 	}
@@ -530,7 +543,10 @@ func valid() map[string]cii.Document {
 	registered.Buyer.VATID = ""
 	reverseCredit := untaxed("AE")
 	reverseCredit.Type, reverseCredit.Preceding = cii.CreditNote, creditNote().Preceding
+	smallCredit := untaxed("E")
+	smallCredit.Type, smallCredit.Preceding = cii.CreditNote, creditNote().Preceding
 	return map[string]cii.Document{
+		"small-business": untaxed("E"), "small-business-credit-note": smallCredit,
 		"open-period":    openPeriod,
 		"reverse-charge": untaxed("AE"), "reverse-charge-in-part": partlyReverseCharge(),
 		"reverse-charge-registration-id": registered, "reverse-charge-credit-note": reverseCredit,
@@ -659,10 +675,18 @@ func brokenTax(t *testing.T) map[string][]byte {
 	rate.Lines[0].TaxRate = d("19")
 	const reason, code = "<ram:ExemptionReason>Steuerschuldnerschaft des Leistungsempfängers</ram:ExemptionReason>", "<ram:ExemptionReasonCode>VATEX-EU-AE</ram:ExemptionReasonCode>"
 	noReason := replace(untaxed("AE"), reason, "")
+	smallTaxed := untaxed("E")
+	smallTaxed.Breakdown[0].TaxAmount = d("1")
+	smallTaxed.TaxTotal, smallTaxed.TaxInclusiveTotal, smallTaxed.AmountDue = d("1"), d("232.52"), d("160.79")
+	smallRate := untaxed("E")
+	smallRate.Lines[0].TaxRate = d("19")
 	return map[string][]byte{
 		"BR-AE-05.rate":      write(t, cii.XRechnung, rate),
 		"BR-AE-09.tax":       write(t, cii.XRechnung, taxed),
 		"BR-AE-10.no-reason": bytes.ReplaceAll(noReason, []byte(code), nil),
+		"BR-E-05.rate":       write(t, cii.XRechnung, smallRate),
+		"BR-E-09.tax":        write(t, cii.XRechnung, smallTaxed),
+		"BR-E-10.no-reason":  replace(untaxed("E"), "<ram:ExemptionReason>Steuerbefreiung für Kleinunternehmer (§ 19 UStG)</ram:ExemptionReason>", ""),
 	}
 }
 

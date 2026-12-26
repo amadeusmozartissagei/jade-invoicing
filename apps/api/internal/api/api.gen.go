@@ -274,6 +274,7 @@ func (e InvoiceFileStatus) Valid() bool {
 // Defines values for InvoiceLineInputTaxCategory.
 const (
 	AE InvoiceLineInputTaxCategory = "AE"
+	E  InvoiceLineInputTaxCategory = "E"
 	S  InvoiceLineInputTaxCategory = "S"
 )
 
@@ -281,6 +282,8 @@ const (
 func (e InvoiceLineInputTaxCategory) Valid() bool {
 	switch e {
 	case AE:
+		return true
+	case E:
 		return true
 	case S:
 		return true
@@ -1016,7 +1019,11 @@ type InvoiceLineInput struct {
 	// `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
 	// `tax_rate` is `0`. Only between two businesses established in
 	// Germany, and the customer needs a VAT ID or legal registration
-	// ID. A credit note uses the categories of the invoice it credits.
+	// ID.
+	// `E`: exempt because the seller is a small business (§ 19 UStG) on
+	// the supply date, as the seller profile says; `tax_rate` is `0`.
+	// Then every line is `E`, and at any other time none is.
+	// A credit note uses the categories of the invoice it credits.
 	TaxCategory *InvoiceLineInputTaxCategory `json:"tax_category,omitempty"`
 
 	// TaxRate BT-152
@@ -1033,7 +1040,11 @@ type InvoiceLineInput struct {
 // `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
 // `tax_rate` is `0`. Only between two businesses established in
 // Germany, and the customer needs a VAT ID or legal registration
-// ID. A credit note uses the categories of the invoice it credits.
+// ID.
+// `E`: exempt because the seller is a small business (§ 19 UStG) on
+// the supply date, as the seller profile says; `tax_rate` is `0`.
+// Then every line is `E`, and at any other time none is.
+// A credit note uses the categories of the invoice it credits.
 type InvoiceLineInputTaxCategory string
 
 // InvoiceList defines model for InvoiceList.
@@ -1222,6 +1233,17 @@ type SellerProfile struct {
 	// PostCode BT-38
 	PostCode nullable.Nullable[string] `json:"post_code,omitempty"`
 
+	// SmallBusinessFrom Germany only: the first day on which the seller is a small
+	// business (Kleinunternehmer, § 19 UStG); `null` when it is none.
+	// Supplies from this day on are exempt, so every line needs
+	// `tax_category` `E`. The supply date decides, not the issue date.
+	SmallBusinessFrom nullable.Nullable[openapi_types.Date] `json:"small_business_from,omitempty"`
+
+	// SmallBusinessUntil The last day on which the seller is a small business; `null`
+	// while it is one. Keep both dates after the status has ended:
+	// supplies made before are still invoiced without VAT.
+	SmallBusinessUntil nullable.Nullable[openapi_types.Date] `json:"small_business_until,omitempty"`
+
 	// TaxNumber BT-32, German Steuernummer
 	TaxNumber nullable.Nullable[string] `json:"tax_number,omitempty"`
 
@@ -1279,6 +1301,17 @@ type SellerProfileFields struct {
 
 	// PostCode BT-38
 	PostCode nullable.Nullable[string] `json:"post_code,omitempty"`
+
+	// SmallBusinessFrom Germany only: the first day on which the seller is a small
+	// business (Kleinunternehmer, § 19 UStG); `null` when it is none.
+	// Supplies from this day on are exempt, so every line needs
+	// `tax_category` `E`. The supply date decides, not the issue date.
+	SmallBusinessFrom nullable.Nullable[openapi_types.Date] `json:"small_business_from,omitempty"`
+
+	// SmallBusinessUntil The last day on which the seller is a small business; `null`
+	// while it is one. Keep both dates after the status has ended:
+	// supplies made before are still invoiced without VAT.
+	SmallBusinessUntil nullable.Nullable[openapi_types.Date] `json:"small_business_until,omitempty"`
 
 	// TaxNumber BT-32, German Steuernummer
 	TaxNumber nullable.Nullable[string] `json:"tax_number,omitempty"`

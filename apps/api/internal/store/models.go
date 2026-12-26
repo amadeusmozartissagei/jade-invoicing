@@ -245,6 +245,8 @@ type AppSellerProfile struct {
 	AccountName          *string
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	SmallBusinessFrom    *time.Time
+	SmallBusinessUntil   *time.Time
 }
 
 type AppTaxRate struct {

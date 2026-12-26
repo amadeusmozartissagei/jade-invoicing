@@ -115,6 +115,7 @@ func samples() map[string]Document {
 		"document-corrected_invoice":          germanDocument("corrected_invoice"),
 		"document-reverse_charge":             untaxedDocument("invoice", "AE"),
 		"document-reverse_charge_credit_note": partlyReverseCharge("credit_note"),
+		"document-small_business":             untaxedDocument("invoice", "E"),
 	}
 }
 

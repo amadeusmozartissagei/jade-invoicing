@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/admin"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/contracttest"
 )
 
 // Tests for lines without VAT (ADR 0024). "Criterion n" refers to the
@@ -141,4 +143,158 @@ func TestGermanCreditNoteKeepsTheCategories(t *testing.T) {
 	credit := s.newInvoice(t, c, creditOn("2026-10-30", both, lineIn("AE", "0")))["id"].(string)
 	wantFields(t, s.issueOK(t, c, credit), map[string]any{"tax_total": "0.00", "tax_inclusive_total": "100.00"})
 	wantFields(t, s.voidOK(t, c, toVoid), map[string]any{"tax_total": "0.00", "tax_inclusive_total": "100.00"})
+}
+
+// Criterion 13: the seller declares from when until when it is a small
+// business.
+func TestSmallBusinessProfile(t *testing.T) {
+	s := newDBServer(t)
+	c := s.tenant(t, "DE")
+	for _, tc := range []struct{ from, until string }{
+		{`"2025-01-01"`, `null`},
+		{`"2025-01-01"`, `"2026-12-31"`},
+		{`"2025-01-01"`, `"2025-01-01"`}, // one day
+		{`null`, `null`},
+	} {
+		req, resp := s.do(t, c.Key, "PUT", "/v1/seller-profile", `{"small_business_from":`+tc.from+`,"small_business_until":`+tc.until+`}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT %s to %s: %d; log: %s", tc.from, tc.until, resp.StatusCode, s.logs)
+		}
+		contracttest.ValidateResponse(t, req, resp)
+		_, resp = s.do(t, c.Key, "GET", "/v1/seller-profile", "")
+		var got map[string]json.RawMessage
+		decodeJSON(t, resp, &got)
+		if string(got["small_business_from"]) != tc.from || string(got["small_business_until"]) != tc.until {
+			t.Errorf("read back %s to %s, want %s to %s", got["small_business_from"], got["small_business_until"], tc.from, tc.until)
+		}
+	}
+	for body, want := range map[string]map[string]string{
+		`{"small_business_until":"2026-12-31"}`:                                    {"/small_business_from": "required"},
+		`{"small_business_from":"2026-01-02","small_business_until":"2026-01-01"}`: {"/small_business_until": "invalid_period"},
+	} {
+		req, resp := s.do(t, c.Key, "PUT", "/v1/seller-profile", body)
+		wantFieldErrors(t, req, resp, want)
+	}
+}
+
+// smallBusiness is a German tenant that is a small business from from to
+// until, which are dates in SQL or null.
+func (s dbServer) smallBusiness(t *testing.T, from, until string) admin.Created {
+	t.Helper()
+	c := s.germanTenant(t)
+	s.declareSmallBusiness(t, c, from, until)
+	return c
+}
+
+func (s dbServer) declareSmallBusiness(t *testing.T, c admin.Created, from, until string) {
+	t.Helper()
+	s.exec(t, `update app.seller_profiles set small_business_from = `+from+`, small_business_until = `+until+` where tenant_id = $1`, c.TenantID)
+}
+
+// Criteria 14, 15, and 16: on the days the seller is a small business it
+// charges no VAT at all, and on every other day nobody may use its exemption.
+// The day of supply decides.
+func TestSmallBusinessChargesNoVAT(t *testing.T) {
+	s := newDBServer(t)
+	c := s.smallBusiness(t, `'2026-02-01'`, `'2026-10-31'`)
+	cust := s.newCustomer(t, c, businessJSON)["id"].(string)
+	never := s.germanTenant(t)
+	open := s.smallBusiness(t, `'2025-01-01'`, `null`)
+	jp := s.tenant(t, "JP")
+
+	on := func(day string) string { return `"supply_date":"` + day + `"` }
+	period := func(from, to string) string {
+		return `"supply_period_start":"` + from + `","supply_period_end":"` + to + `"`
+	}
+	exempt, taxed, reverse := lineIn("E", "0"), lineIn("S", "19"), lineIn("AE", "0")
+	refused := map[string]string{"/lines/0/tax_category": "not_allowed"}
+	changes := map[string]string{"/supply_period_end": "invalid_period"}
+	for name, tc := range map[string]struct {
+		c           admin.Created
+		when, lines string
+		want        map[string]string
+	}{
+		"day before":            {c, on("2026-01-31"), taxed, nil},
+		"day before, exempt":    {c, on("2026-01-31"), exempt, refused},
+		"first day":             {c, on("2026-02-01"), exempt, nil},
+		"first day, taxed":      {c, on("2026-02-01"), taxed, refused},
+		"last day":              {c, on("2026-10-31"), exempt, nil},
+		"last day, taxed":       {c, on("2026-10-31"), taxed, refused},
+		"day after":             {c, on("2026-11-01"), taxed, nil},
+		"day after, exempt":     {c, on("2026-11-01"), exempt, refused},
+		"reverse charge":        {c, on("2026-05-01"), reverse, refused},
+		"exempt and taxed":      {c, on("2026-05-01"), exempt + "," + taxed, map[string]string{"/lines/1/tax_category": "not_allowed"}},
+		"exempt at 19%":         {c, on("2026-05-01"), lineIn("E", "19"), map[string]string{"/lines/0/tax_rate": "rate_not_valid"}},
+		"never small":           {never, on("2026-05-01"), exempt, refused},
+		"still small":           {open, on("2026-12-01"), exempt, nil},
+		"Japan":                 {jp, on("2026-05-01"), exempt, refused},
+		"period before":         {c, period("2026-01-01", "2026-01-31"), taxed, nil},
+		"period inside":         {c, period("2026-02-01", "2026-10-31"), exempt, nil},
+		"period after":          {c, period("2026-11-01", "2026-11-30"), taxed, nil},
+		"period over the start": {c, period("2026-01-31", "2026-02-01"), exempt, changes},
+		"period over the end":   {c, period("2026-10-31", "2026-11-01"), taxed, changes},
+		"a day in the period":   {c, on("2026-10-31") + "," + period("2026-10-01", "2026-11-30"), exempt, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			customer := cust
+			if tc.c != c {
+				customer = s.customerID(t, tc.c)
+			}
+			req, resp := s.createInvoice(t, tc.c.Key, uuid.NewString(), `{"customer_id":"`+customer+`",`+tc.when+`,"lines":[`+tc.lines+`]}`)
+			if tc.want != nil {
+				wantFieldErrors(t, req, resp, tc.want)
+			} else if resp.StatusCode != http.StatusCreated {
+				t.Errorf("%d %s", resp.StatusCode, readAll(t, resp))
+			}
+		})
+	}
+
+	// Moving the supply date out of the time as a small business.
+	inv := s.newInvoice(t, c, invoiceOn("2026-10-31", cust, exempt))
+	wantFields(t, inv, map[string]any{"tax_total": "0.00", "tax_inclusive_total": "100.00"})
+	id := inv["id"].(string)
+	_, get := s.do(t, c.Key, "GET", "/v1/invoices/"+id, "")
+	req, resp := s.patchInvoice(t, c.Key, id, get.Header.Get("ETag"), `{"supply_date":"2026-11-01"}`)
+	wantFieldErrors(t, req, resp, map[string]string{"/supply_date": "not_allowed"})
+
+	// The status is read again at issue: it may have changed since the draft.
+	s.declareSmallBusiness(t, c, `'2026-02-01'`, `'2026-10-30'`)
+	s.wantIncomplete(t, c.Key, id, refused)
+	s.declareSmallBusiness(t, c, `'2026-02-01'`, `'2026-10-31'`)
+	s.issueOK(t, c, id)
+}
+
+// Criterion 17: a small business may send any kind of invoice, so data that
+// only an XRechnung needs never stops it. It gets the file when the data is
+// complete. What the law asks of its invoices is still required.
+func TestSmallBusinessNeedsNoXRechnung(t *testing.T) {
+	s := newDBServer(t)
+	c := s.smallBusiness(t, `'2025-01-01'`, `null`)
+	cust := s.newCustomer(t, c, businessJSON)["id"].(string)
+	s.wantStatuses(t, c.Key, s.issuedInvoice(t, c, invoiceOn("2026-10-30", cust, lineIn("E", "0"))), "pdf pending", "xrechnung pending")
+
+	s.exec(t, `update app.seller_profiles set contact_phone = null, iban = null where tenant_id = $1`, c.TenantID)
+	s.wantStatuses(t, c.Key, s.issuedInvoice(t, c, invoiceOn("2026-10-30", cust, lineIn("E", "0"))), "pdf pending")
+
+	s.exec(t, `update app.seller_profiles set vat_id = null, tax_number = null where tenant_id = $1`, c.TenantID)
+	id := s.newInvoice(t, c, invoiceOn("2026-10-30", cust, lineIn("E", "0")))["id"].(string)
+	s.wantIncomplete(t, c.Key, id, map[string]string{"/seller_profile/vat_id": "required"})
+}
+
+// Criterion 19: what was invoiced without VAT is credited and voided without
+// VAT, also when the seller is no small business any more.
+func TestCreditAfterTheTimeAsASmallBusiness(t *testing.T) {
+	s := newDBServer(t)
+	c := s.smallBusiness(t, `'2025-01-01'`, `null`)
+	cust := s.newCustomer(t, c, businessJSON)["id"].(string)
+	first := s.issuedInvoice(t, c, invoiceOn("2026-10-30", cust, lineIn("E", "0")))
+	second := s.issuedInvoice(t, c, invoiceOn("2026-10-30", cust, lineIn("E", "0")))
+	s.declareSmallBusiness(t, c, `'2025-01-01'`, `'2026-10-31'`)
+
+	req, resp := s.createInvoice(t, c.Key, uuid.NewString(), creditOn("2026-11-15", first, lineIn("S", "19")))
+	wantFieldErrors(t, req, resp, map[string]string{"/lines/0/tax_category": "not_allowed"})
+	untaxed := map[string]any{"tax_total": "0.00", "tax_inclusive_total": "100.00"}
+	credit := s.newInvoice(t, c, creditOn("2026-11-15", first, lineIn("E", "0")))["id"].(string)
+	wantFields(t, s.issueOK(t, c, credit), untaxed)
+	wantFields(t, s.voidOK(t, c, second), untaxed)
 }

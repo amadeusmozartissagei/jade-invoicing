@@ -45,6 +45,7 @@ var typeCodes = map[Type]string{Invoice: "380", CreditNote: "381", CorrectedInvo
 // prescribes for the invoice (ADR 0024).
 var exemptions = map[string]struct{ reason, code string }{
 	"AE": {"Steuerschuldnerschaft des Leistungsempfängers", "VATEX-EU-AE"}, // § 14a Abs. 5 UStG
+	"E":  {"Steuerbefreiung für Kleinunternehmer (§ 19 UStG)", ""},         // § 34a Satz 1 Nr. 5 UStDV; the list has no code for it
 }
 
 // ExemptionReason is why a line in the category has no VAT, as the invoice

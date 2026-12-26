@@ -557,7 +557,10 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 			valid[rateKey(b.TaxCategory, b.TaxRate)] = true
 		}
 	}
-	notAllowed := categoryRule(t, d, credited)
+	notAllowed, err := categoryRule(ctx, t, d, credited, last, errs)
+	if err != nil {
+		return invoicecalc.Result{}, err
+	}
 	for i, l := range d.Lines {
 		ptr := "/lines/" + strconv.Itoa(i)
 		if !l.Quantity.IsPositive() {
@@ -641,17 +644,64 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 // A German credit note takes back what was charged: it corrects the VAT of the
 // supply it refers to (§ 17 Abs. 1 UStG), so it uses the categories of the
 // credited invoice, whatever the seller or the buyer has become since.
-func categoryRule(t store.AppTenant, d *draft, credited []store.AppInvoiceTaxBreakdown) func(category string) string {
+//
+// On any other German document, the seller's status on the day of supply
+// decides: a small business charges no VAT at all, and nobody else may use
+// its exemption.
+func categoryRule(ctx context.Context, t store.AppTenant, d *draft, credited []store.AppInvoiceTaxBreakdown,
+	day time.Time, errs *fieldErrors) (func(category string) string, error) {
+	if t.Jurisdiction == "JP" {
+		return func(category string) string {
+			if category != invoicecalc.Standard {
+				return "Japan has only the tax category S."
+			}
+			return ""
+		}, nil
+	}
+	if d.Credits != nil {
+		return func(category string) string {
+			if !slices.ContainsFunc(credited, func(b store.AppInvoiceTaxBreakdown) bool { return b.TaxCategory == category }) {
+				return fmt.Sprintf("The credited invoice has no line in tax category %s.", category)
+			}
+			return ""
+		}, nil
+	}
+
+	seller, err := queries(ctx).GetSellerProfile(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read seller profile: %w", err)
+	}
+	if d.SupplyDate == nil && d.SupplyPeriodStart != nil && d.SupplyPeriodEnd != nil &&
+		smallBusinessChanges(seller, *d.SupplyPeriodStart, *d.SupplyPeriodEnd) {
+		errs.add("/supply_period_end", codeInvalidPeriod, "The seller becomes or stops being a small business within this period. "+
+			"Invoice the supplies before and after the change separately, or give the supply_date of a single supply.")
+		return func(string) string { return "" }, nil // no category is right for the whole period
+	}
+	small, on := smallBusinessOn(seller, day), day.Format(time.DateOnly)
 	return func(category string) string {
 		switch {
-		case t.Jurisdiction == "JP" && category != invoicecalc.Standard:
-			return "Japan has only the tax category S."
-		case t.Jurisdiction == "DE" && d.Credits != nil && !slices.ContainsFunc(credited,
-			func(b store.AppInvoiceTaxBreakdown) bool { return b.TaxCategory == category }):
-			return fmt.Sprintf("The credited invoice has no line in tax category %s.", category)
+		case small && category != invoicecalc.Exempt:
+			return "The seller is a small business on " + on + " (§ 19 UStG) and charges no VAT: use tax_category E and tax_rate 0."
+		case !small && category == invoicecalc.Exempt:
+			return "Tax category E is for small businesses (§ 19 UStG), and by its profile the seller is none on " + on + "."
 		}
 		return ""
-	}
+	}, nil
+}
+
+// smallBusinessOn reports whether the seller has declared to be a small
+// business on day.
+func smallBusinessOn(s store.AppSellerProfile, day time.Time) bool {
+	return s.SmallBusinessFrom != nil && !day.Before(*s.SmallBusinessFrom) &&
+		(s.SmallBusinessUntil == nil || !day.After(*s.SmallBusinessUntil))
+}
+
+// smallBusinessChanges reports whether the seller becomes or stops being a
+// small business between two days of first to last.
+func smallBusinessChanges(s store.AppSellerProfile, first, last time.Time) bool {
+	from, until := s.SmallBusinessFrom, s.SmallBusinessUntil
+	return from != nil && from.After(first) && !from.After(last) ||
+		until != nil && !until.Before(first) && until.Before(last)
 }
 
 // rateDates are the first and last day of which one must have a draft's rate,

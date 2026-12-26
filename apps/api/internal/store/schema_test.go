@@ -505,6 +505,17 @@ func TestTotalsAndMinorUnits(t *testing.T) {
 			wantConstraint(t, err, errCheck, tc.constraint)
 		})
 	}
+	// Criterion 13: the time as a small business has a start, and ends after it.
+	for name, dates := range map[string][2]string{
+		"small business: end without start": {"null", "'2026-01-01'"},
+		"small business: end before start":  {"'2026-01-02'", "'2026-01-01'"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := inTenant(t, api, de, exec(t, `insert into app.seller_profiles
+				(tenant_id, small_business_from, small_business_until) values ($1, `+dates[0]+`, `+dates[1]+`)`, de.ID))
+			wantConstraint(t, err, errCheck, "seller_profiles_small_business")
+		})
+	}
 	for name, tc := range map[string]struct{ category, rate, tax, constraint string }{
 		"breakdown: standard rate of 0":      {"S", "0", "0", "invoice_tax_breakdowns_category_has_rate"},
 		"breakdown: reverse charge at 19%":   {"AE", "19", "0", "invoice_tax_breakdowns_category_has_rate"},
