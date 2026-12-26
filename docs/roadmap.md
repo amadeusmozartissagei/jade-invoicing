@@ -58,6 +58,7 @@ Defects found by the review and confirmed in the code:
 
 ### 6. Domestic tax categories
 
+- Japan's food rate: 1% instead of 8% from 1 April 2027 to 31 March 2029 ([source](domain/japan-qualified-invoice.md)). First in this slice, because it has a date. The rate table, the reduced-rate mark, and invoices that mix 8% and 1% are affected. Found during slice 1.
 - Reverse charge (AE), then small business (E, § 19 UStG), each with its primary source, the mandatory note on the PDF, and invalid examples.
 
 ### 7. Rest of the contract
