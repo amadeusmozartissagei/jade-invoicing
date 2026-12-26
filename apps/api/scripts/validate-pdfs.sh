@@ -3,7 +3,7 @@
 # scripts/fetch-validators.sh and after the tests wrote the samples. ADR 0021.
 #
 #   mkdir -p .bin/samples
-#   PDF_SAMPLE_DIR="$PWD/.bin/samples" go test ./internal/invoicepdf -run TestWrite -count=1
+#   PDF_SAMPLE_DIR="$PWD/.bin/samples" go test ./internal/invoicepdf ./internal/worker -run TestWrite -count=1
 #   sh scripts/validate-pdfs.sh .bin/samples
 #
 # DIR/*.pdf           plain PDFs: veraPDF must accept them as PDF/A-3b
@@ -29,8 +29,8 @@ verapdf() {
 	"$java" -jar "$BIN/verapdf/bin/cli-1.30.4.jar" --flavour 3b --format text \
 		"$SAMPLES"/*.pdf "$SAMPLES"/zugferd/*.pdf "$SAMPLES/invalid/no-extension-schema.pdf" >"$OUT/verapdf" 2>&1 || true
 	want=$(ls "$SAMPLES"/*.pdf "$SAMPLES"/zugferd/*.pdf | wc -l)
-	# Six plain samples and one ZUGFeRD file: fewer means a test did not write.
-	[ "$want" -ge 7 ] || fail "only $want sample PDFs"
+	# Six plain samples and four ZUGFeRD files: fewer means a test did not write.
+	[ "$want" -ge 10 ] || fail "only $want sample PDFs"
 	[ "$(grep -c '^PASS' "$OUT/verapdf")" -eq "$want" ] || fail "veraPDF did not accept all $want PDFs" "$OUT/verapdf"
 	grep -q '^FAIL .*no-extension-schema.pdf' "$OUT/verapdf" || fail "veraPDF accepted no-extension-schema.pdf" "$OUT/verapdf"
 	echo "veraPDF: $want accepted, no-extension-schema.pdf rejected"
