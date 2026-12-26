@@ -366,3 +366,15 @@ A third agent of the same day, in its own worktree with a written brief. The bri
 - **Interrupted once** by a usage limit. The work continued from the branch and a summary; slice 1 had been merged meanwhile.
 - **Mutation check.** 87 mutations. Seven were only caught after a test was added or made stricter, and one showed a condition that could never matter, which was removed. A fault that does not compile proves nothing: six of those were rewritten and run again instead of being counted as caught.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-26: Slice 4, webhooks (ADR 0022)
+
+Built by an agent in its own worktree with a written brief, while another agent built XRechnung. The brief named the seven parts; the agent wrote 17 acceptance criteria first and made the decisions Hamza had delegated.
+
+- **Two agents, one function.** Both slices add a queue, and the database function that asks for a drain had the names of the queues in its body. The agent looked at the other worktree, saw that the later migration would silently remove the earlier one's queue, and made the function ask `pgmq` for its queues.
+- **A contract that nothing could fulfil.** The schema of "endpoint created" forbade the secret it requires. The linter and the code generator had accepted it for weeks; the first test with a real response did not.
+- **Someone else's code as the judge.** The signatures are checked with the Standard Webhooks library, not with ours.
+- **Results that proved nothing, twice.** A first test run without the database address skipped everything and said "ok". One round of the mutation check was thrown away because its unchanged code had failed too, by timing out on a busy computer.
+- **Mutation check.** 83 mutations. Two showed tests that were too weak. While preparing the list, the agent also found five rules without a test, which it added, and one check that could not change anything, which it removed.
+- **Not strictly test-first.** The tests of the endpoint operations came before the code. The packages for sending and for the drain were written together with their tests.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.

@@ -30,7 +30,7 @@ golangci-lint run ./...
 
 ## Internal endpoint
 
-- `POST /internal/queue/drain`: works through the job queues (today `render_pdf`), one message at a time, and answers counts per queue. It starts no message after 15 seconds and answers within 23. A `pg_cron` job calls it through `pg_net` every 10 seconds when a message is waiting and Vault holds `drain_url` and `drain_token` (ADR 0017, D5). Needs `Authorization: Bearer <JADE_DRAIN_TOKEN>`; anything else gets `401`. Not part of the public contract.
+- `POST /internal/queue/drain`: works through the job queues (`write_xrechnung`, `render_pdf`, `webhook_deliveries`) at the same time and answers counts per queue. Each file queue makes one file at a time; webhooks go out 16 at once. It answers within 23 seconds: it starts no file after 15 and no webhook after 6 (ADR 0022, V5). A `pg_cron` job calls it through `pg_net` every 10 seconds when a message is waiting and Vault holds `drain_url` and `drain_token` (ADR 0017, D5). Needs `Authorization: Bearer <JADE_DRAIN_TOKEN>`; anything else gets `401`. Not part of the public contract.
 
 ## Environment
 
@@ -41,6 +41,7 @@ golangci-lint run ./...
 | `PORT` | `cmd/api` | Listen port, default 8080; Vercel sets it |
 | `JADE_DRAIN_TOKEN` | `cmd/api` | Bearer token of `/internal/queue/drain`, the same value as the Vault secret `drain_token`. Unset: the endpoint answers `401` to everyone |
 | `JADE_S3_ENDPOINT`, `JADE_S3_REGION`, `JADE_S3_ACCESS_KEY_ID`, `JADE_S3_SECRET_ACCESS_KEY` | `cmd/api` | Supabase Storage's S3 endpoint and access key (ADR 0017, P5). Unset: renders fail and stay queued; `GET /files` answers `500` once a file exists |
+| `JADE_WEBHOOK_KEYS` | `cmd/api` | Keys that encrypt webhook secrets, `<id>:<base64 of 32 bytes>`, comma-separated; the first one encrypts, all decrypt (see [Webhook secrets](#webhook-secrets)). Unset or not valid: creating an endpoint and rotating a secret answer `503`, and deliveries wait |
 | `JADE_TYPST_BIN` | `cmd/api` | Typst binary for local runs. The Vercel build embeds the binary instead (`-tags typst_embedded`, see `vercel.json`) |
 | `TEST_DATABASE_URL` | tests | The local database as `postgres` |
 | `TEST_S3_ENDPOINT`, `TEST_S3_REGION`, `TEST_S3_ACCESS_KEY_ID`, `TEST_S3_SECRET_ACCESS_KEY` | tests in CI | The real Storage. Unset: an in-memory store. Values: `STORAGE_S3_URL`, `S3_PROTOCOL_REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET` from `supabase status -o env` |
@@ -53,6 +54,21 @@ DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:44322/postgres go run ./cm
 ```
 
 JP tenants also need `-jp-tax-rounding down|up|half_up`. The command creates the tenant, an empty seller profile, and the first API key in one transaction. It prints the key once on stdout (IDs go to stderr), and only the key's SHA-256 is stored. Use synthetic names only. `go run ./cmd/admin create-tenant -h` lists the other flags.
+
+## Webhook secrets
+
+`JADE_WEBHOOK_KEYS` is made once per environment and kept with the other secrets:
+
+```bash
+echo "k1:$(openssl rand -base64 32)"
+```
+
+Losing the key makes every stored signing secret unreadable; each client then has to rotate. To change the key, put a new one with a new ID in front (`k2:...,k1:...`). New secrets use it, and old ones still open. Remove the old key when no row names it any more:
+
+```sql
+select count(*) from app.webhook_endpoints
+where secret_key_id = 'k1' or (previous_secret_key_id = 'k1' and previous_secret_expires_at > now());
+```
 
 ## Making failed files again
 
@@ -109,7 +125,8 @@ CI runs the same scripts (ADR 0020, ADR 0021). They need Java 11 or newer, excep
 | `internal/zugferd` | Finishes a Typst PDF with an attached CII file as a ZUGFeRD file (ADR 0021) |
 | `internal/objstore` | Supabase Storage through its S3 protocol: upload and presigned downloads (`aws-sdk-go-v2`) |
 | `internal/objstoretest`, `internal/typsttest` | Test helpers: the file store, and the Typst binary |
-| `internal/worker` | Drains the `pgmq` queues, with the handlers that make the PDF (`render_pdf`) and the XRechnung (`write_xrechnung`), and keeps the state of each file job |
+| `internal/worker` | Drains the `pgmq` queues, with the handlers that make the PDF (`render_pdf`) and the XRechnung (`write_xrechnung`) and deliver webhooks (`webhook_deliveries`), and keeps the state of each file job |
+| `internal/webhook` | Sending without the database: signing secrets and their encryption, the signature, the retry schedule, and the HTTP client that refuses internal addresses |
 | `scripts/fetch-validators.sh`, `scripts/validate-xml.sh`, `scripts/validate-pdfs.sh` | Download the pinned PDF and e-invoice validators, and run them on the samples |
 | `scripts/fetch-typst.sh` | Downloads the pinned Typst release (Apache-2.0) and checks its SHA-256; the binary is never committed |
 

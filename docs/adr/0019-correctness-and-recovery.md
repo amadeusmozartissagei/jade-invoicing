@@ -1,6 +1,6 @@
 # 0019. Read one snapshot, date Japanese returns by the return, and make a failed file visible and repeatable
 
-- **Status:** Accepted
+- **Status:** Accepted. R1 is amended by [ADR 0022](0022-webhook-delivery-worker.md), V5: one message at a time per worker, and tenants take turns.
 - **Date:** 2026-12-26
 - **Decided by:** The AI coding agent, under the roadmap Hamza Pratama delegated on 2026-12-26; for his later review.
 

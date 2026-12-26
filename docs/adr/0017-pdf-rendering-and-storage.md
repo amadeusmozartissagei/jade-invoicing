@@ -1,6 +1,6 @@
 # 0017. Rendering invoice PDFs and storing them
 
-- **Status:** Accepted for P1–P9 and D7–D8, which Hamza decided. The agent's choices in D1–D6 and D9–D11 are Proposed until he reviews them. D7 is amended by [ADR 0018](0018-work-without-docker.md) for local runs, P2 and D4 by [ADR 0019](0019-correctness-and-recovery.md), R1, R5, and R6.
+- **Status:** Accepted for P1–P9 and D7–D8, which Hamza decided. The agent's choices in D1–D6 and D9–D11 are Proposed until he reviews them. D7 is amended by [ADR 0018](0018-work-without-docker.md) for local runs, P2 and D4 by [ADR 0019](0019-correctness-and-recovery.md), R1, R5, and R6. D4 and D5 are amended by [ADR 0022](0022-webhook-delivery-worker.md), V5 and V9: queues are drained at the same time, and the schedule looks at all of them.
 - **Date:** 2026-11-22 (spec), 2026-11-23 (design and implementation)
 - **Decided by:** Hamza Pratama (owner) accepted every recommendation in three `grilling` rounds on 2026-11-22. The AI coding agent researched the facts and ran the spike.
 
