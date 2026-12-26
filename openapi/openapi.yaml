@@ -563,6 +563,9 @@ paths:
         changed, only voided or corrected.
 
         - `409 invoice_incomplete` lists everything that is missing in `errors`; complete it and issue again.
+        - A German document for a business established in Germany must be able to become an XRechnung. Without
+          the seller's contact person, phone, email, and IBAN, or the customer's `email`, it fails with
+          `409 invoice_incomplete` and uses no number (ADR 0020).
         - Issuing a `corrected_invoice` moves the original to `corrected`; issuing a `credit_note` fails with
           `409 credit_exceeds_invoice` if all credit notes together would exceed the original's total.
         - `If-Match` is optional; when given, the draft must still have that version.
@@ -641,6 +644,10 @@ paths:
 
         `statuses` has one entry for each file the document will have, so a client can tell a file that is
         still being made from one that needs attention. Both lists are empty for a draft (ADR 0019).
+
+        A German document has a `pdf`, which carries the same invoice as XML (ZUGFeRD, profile EN 16931), and an
+        `xrechnung`. For a customer who is not a business established in Germany, the `xrechnung` is only made
+        when the data it needs is complete. A Japanese document has a `pdf` (ADR 0020).
       responses:
         '200':
           description: The files
@@ -1395,7 +1402,10 @@ components:
         legal_registration_id: {type: [string, 'null'], maxLength: 50, description: BT-47}
         established_in_de:
           type: [boolean, 'null']
-          description: With `kind`, decides whether an E-Rechnung is required (from phase 2)
+          description: |
+            With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
+            established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+            `DE` counts as established (ADR 0020).
         default_buyer_reference:
           type: [string, 'null']
           maxLength: 200
@@ -1525,6 +1535,9 @@ components:
         contact_name: {type: [string, 'null']}
         contact_phone: {type: [string, 'null']}
         contact_email: {type: [string, 'null']}
+        email:
+          type: [string, 'null']
+          description: BT-49, where the buyer receives invoices; null for the seller
         iban: {type: [string, 'null']}
         bic: {type: [string, 'null']}
         account_name: {type: [string, 'null']}
@@ -1721,7 +1734,9 @@ components:
     InvoiceFileKind:
       type: string
       enum: [pdf, xrechnung, zugferd, validation_report]
-      description: Only `pdf` in phase 1
+      description: |
+        `pdf`: the document to read; a German one also carries the invoice as XML (ZUGFeRD). `xrechnung`: the
+        XRechnung 3.0 file, XML in CII syntax. `zugferd` and `validation_report` are not used yet.
     InvoiceFileStatus:
       type: string
       enum: [pending, ready, failed]
@@ -1739,7 +1754,7 @@ components:
     InvoiceFile:
       type: object
       additionalProperties: false
-      required: [kind, content_type, byte_size, sha256, url, url_expires_at]
+      required: [kind, content_type, byte_size, sha256, generator_checked_with, url, url_expires_at]
       properties:
         kind: {$ref: '#/components/schemas/InvoiceFileKind'}
         content_type: {type: string}
@@ -1748,6 +1763,13 @@ components:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: Hex SHA-256 of the archived file
+        generator_checked_with:
+          type: array
+          items: {type: string}
+          description: |
+            The validators, with their versions, that the software which made this file passes in its own tests.
+            They checked sample files, not this file; to check this one, run them on it. Empty for files made
+            before this was recorded.
         url:
           type: string
           format: uri

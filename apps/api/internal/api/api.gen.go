@@ -488,7 +488,9 @@ type Customer struct {
 	// Email Where invoices are delivered
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
-	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required (from phase 2)
+	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
+	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
 	// ExternalRef The client's own ID; unique per tenant
@@ -551,7 +553,9 @@ type CustomerCreate struct {
 	// Email Where invoices are delivered
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
-	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required (from phase 2)
+	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
+	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
 	// ExternalRef The client's own ID; unique per tenant
@@ -612,7 +616,9 @@ type CustomerFields struct {
 	// Email Where invoices are delivered
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
-	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required (from phase 2)
+	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
+	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
 	// ExternalRef The client's own ID; unique per tenant
@@ -909,7 +915,13 @@ type InvoiceFile struct {
 	ByteSize    int64  `json:"byte_size"`
 	ContentType string `json:"content_type"`
 
-	// Kind Only `pdf` in phase 1
+	// GeneratorCheckedWith The validators, with their versions, that the software which made this file passes in its own tests.
+	// They checked sample files, not this file; to check this one, run them on it. Empty for files made
+	// before this was recorded.
+	GeneratorCheckedWith []string `json:"generator_checked_with"`
+
+	// Kind `pdf`: the document to read; a German one also carries the invoice as XML (ZUGFeRD). `xrechnung`: the
+	// XRechnung 3.0 file, XML in CII syntax. `zugferd` and `validation_report` are not used yet.
 	Kind InvoiceFileKind `json:"kind"`
 
 	// Sha256 Hex SHA-256 of the archived file
@@ -920,12 +932,14 @@ type InvoiceFile struct {
 	UrlExpiresAt time.Time `json:"url_expires_at"`
 }
 
-// InvoiceFileKind Only `pdf` in phase 1
+// InvoiceFileKind `pdf`: the document to read; a German one also carries the invoice as XML (ZUGFeRD). `xrechnung`: the
+// XRechnung 3.0 file, XML in CII syntax. `zugferd` and `validation_report` are not used yet.
 type InvoiceFileKind string
 
 // InvoiceFileState defines model for InvoiceFileState.
 type InvoiceFileState struct {
-	// Kind Only `pdf` in phase 1
+	// Kind `pdf`: the document to read; a German one also carries the invoice as XML (ZUGFeRD). `xrechnung`: the
+	// XRechnung 3.0 file, XML in CII syntax. `zugferd` and `validation_report` are not used yet.
 	Kind InvoiceFileKind `json:"kind"`
 
 	// Status `pending`: the file is being made. `ready`: it is in `data`. `failed`: making it failed several times
@@ -1021,17 +1035,20 @@ type InvoiceList struct {
 
 // InvoiceParty Seller or buyer details as copied at issue. Fields that do not apply to the role are null.
 type InvoiceParty struct {
-	AccountName          nullable.Nullable[string] `json:"account_name,omitempty"`
-	AddressLine1         nullable.Nullable[string] `json:"address_line1,omitempty"`
-	AddressLine2         nullable.Nullable[string] `json:"address_line2,omitempty"`
-	AddressLine3         nullable.Nullable[string] `json:"address_line3,omitempty"`
-	Bic                  nullable.Nullable[string] `json:"bic,omitempty"`
-	City                 nullable.Nullable[string] `json:"city,omitempty"`
-	ContactEmail         nullable.Nullable[string] `json:"contact_email,omitempty"`
-	ContactName          nullable.Nullable[string] `json:"contact_name,omitempty"`
-	ContactPhone         nullable.Nullable[string] `json:"contact_phone,omitempty"`
-	CountryCode          nullable.Nullable[string] `json:"country_code,omitempty"`
-	CountrySubdivision   nullable.Nullable[string] `json:"country_subdivision,omitempty"`
+	AccountName        nullable.Nullable[string] `json:"account_name,omitempty"`
+	AddressLine1       nullable.Nullable[string] `json:"address_line1,omitempty"`
+	AddressLine2       nullable.Nullable[string] `json:"address_line2,omitempty"`
+	AddressLine3       nullable.Nullable[string] `json:"address_line3,omitempty"`
+	Bic                nullable.Nullable[string] `json:"bic,omitempty"`
+	City               nullable.Nullable[string] `json:"city,omitempty"`
+	ContactEmail       nullable.Nullable[string] `json:"contact_email,omitempty"`
+	ContactName        nullable.Nullable[string] `json:"contact_name,omitempty"`
+	ContactPhone       nullable.Nullable[string] `json:"contact_phone,omitempty"`
+	CountryCode        nullable.Nullable[string] `json:"country_code,omitempty"`
+	CountrySubdivision nullable.Nullable[string] `json:"country_subdivision,omitempty"`
+
+	// Email BT-49, where the buyer receives invoices; null for the seller
+	Email                nullable.Nullable[string] `json:"email,omitempty"`
 	Iban                 nullable.Nullable[string] `json:"iban,omitempty"`
 	JpRegistrationNumber nullable.Nullable[string] `json:"jp_registration_number,omitempty"`
 	LegalRegistrationId  nullable.Nullable[string] `json:"legal_registration_id,omitempty"`

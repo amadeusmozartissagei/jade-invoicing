@@ -106,12 +106,12 @@ insert into app.invoice_parties (
   tenant_id, invoice_id, role, name, trading_name,
   address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code,
   vat_id, tax_number, legal_registration_id, jp_registration_number,
-  contact_name, contact_phone, contact_email, iban, bic, account_name
+  contact_name, contact_phone, contact_email, email, iban, bic, account_name
 ) values (
   app.current_tenant_id(), $1, $2, $3, $4,
   $5, $6, $7, $8, $9, $10, $11,
   $12, $13, $14, $15,
-  $16, $17, $18, $19, $20, $21
+  $16, $17, $18, $19, $20, $21, $22
 )
 `
 
@@ -134,6 +134,7 @@ type InsertPartyParams struct {
 	ContactName          *string
 	ContactPhone         *string
 	ContactEmail         *string
+	Email                *string
 	Iban                 *string
 	Bic                  *string
 	AccountName          *string
@@ -160,6 +161,7 @@ func (q *Queries) InsertParty(ctx context.Context, arg InsertPartyParams) error 
 		arg.ContactName,
 		arg.ContactPhone,
 		arg.ContactEmail,
+		arg.Email,
 		arg.Iban,
 		arg.Bic,
 		arg.AccountName,

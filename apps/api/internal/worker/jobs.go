@@ -18,11 +18,21 @@ import (
 // queue of its kind; it ends when the file exists, or becomes failed when the
 // queue gives the message up.
 
-// KindPDF is the PDF of a document, as in app.invoice_files.kind.
-const KindPDF = "pdf"
+// The kinds of files, as in app.invoice_files.kind.
+const (
+	KindPDF       = "pdf"
+	KindXRechnung = "xrechnung"
+)
+
+// The queues that make them. Each kind has its own, so a file that cannot be
+// made never holds up the other one (ADR 0020, X7).
+const (
+	RenderQueue    = "render_pdf"
+	XRechnungQueue = "write_xrechnung"
+)
 
 // queueOf names the queue that makes each kind of file.
-var queueOf = map[string]string{KindPDF: RenderQueue}
+var queueOf = map[string]string{KindPDF: RenderQueue, KindXRechnung: XRechnungQueue}
 
 type fileMessage struct {
 	TenantID  uuid.UUID `json:"tenant_id"`

@@ -47,7 +47,7 @@ func (q *Queries) FailInvoiceFile(ctx context.Context, arg FailInvoiceFileParams
 }
 
 const getInvoiceFile = `-- name: GetInvoiceFile :one
-select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at from app.invoice_files where invoice_id = $1 and kind = $2
+select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at, generator_checked_with from app.invoice_files where invoice_id = $1 and kind = $2
 `
 
 type GetInvoiceFileParams struct {
@@ -68,23 +68,25 @@ func (q *Queries) GetInvoiceFile(ctx context.Context, arg GetInvoiceFileParams) 
 		&i.ByteSize,
 		&i.Sha256,
 		&i.CreatedAt,
+		&i.GeneratorCheckedWith,
 	)
 	return i, err
 }
 
 const insertInvoiceFile = `-- name: InsertInvoiceFile :execrows
-insert into app.invoice_files (tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256)
-values (app.current_tenant_id(), $1, $2, $3, $4, $5, $6)
+insert into app.invoice_files (tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, generator_checked_with)
+values (app.current_tenant_id(), $1, $2, $3, $4, $5, $6, $7)
 on conflict (invoice_id, kind) do nothing
 `
 
 type InsertInvoiceFileParams struct {
-	InvoiceID   uuid.UUID
-	Kind        string
-	StoragePath string
-	ContentType string
-	ByteSize    int64
-	Sha256      []byte
+	InvoiceID            uuid.UUID
+	Kind                 string
+	StoragePath          string
+	ContentType          string
+	ByteSize             int64
+	Sha256               []byte
+	GeneratorCheckedWith []string
 }
 
 // A render that runs twice keeps the first row (ADR 0017, D2); the rows are
@@ -97,6 +99,7 @@ func (q *Queries) InsertInvoiceFile(ctx context.Context, arg InsertInvoiceFilePa
 		arg.ContentType,
 		arg.ByteSize,
 		arg.Sha256,
+		arg.GeneratorCheckedWith,
 	)
 	if err != nil {
 		return 0, err
@@ -160,7 +163,7 @@ func (q *Queries) ListInvoiceFileStatuses(ctx context.Context, invoiceID uuid.UU
 }
 
 const listInvoiceFiles = `-- name: ListInvoiceFiles :many
-select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at from app.invoice_files where invoice_id = $1 order by kind
+select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at, generator_checked_with from app.invoice_files where invoice_id = $1 order by kind
 `
 
 func (q *Queries) ListInvoiceFiles(ctx context.Context, invoiceID uuid.UUID) ([]AppInvoiceFile, error) {
@@ -182,6 +185,7 @@ func (q *Queries) ListInvoiceFiles(ctx context.Context, invoiceID uuid.UUID) ([]
 			&i.ByteSize,
 			&i.Sha256,
 			&i.CreatedAt,
+			&i.GeneratorCheckedWith,
 		); err != nil {
 			return nil, err
 		}

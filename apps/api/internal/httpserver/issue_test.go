@@ -21,16 +21,20 @@ import (
 // Tests for issuing, crediting, correcting, and voiding (ADR 0016).
 // "Criterion n" refers to the acceptance criteria listed there.
 
-// A German customer with everything § 14 UStG needs.
+// A German customer with everything § 14 UStG and an XRechnung need.
 const fullCustomerJSON = `{"kind":"business","name":"Beispiel Handels GmbH","address_line1":"Musterstraße 1",` +
-	`"city":"Berlin","post_code":"10115","country_code":"DE"}`
+	`"city":"Berlin","post_code":"10115","country_code":"DE","email":"eingang@kunde.example"}`
 
-// completeSeller fills the tenant's seller profile with synthetic data.
+// completeSeller fills the tenant's seller profile with synthetic data. The
+// IBAN is a dummy of KoSIT's test suite: it has valid check digits, and no
+// bank has the code 00000000.
 func (s dbServer) completeSeller(t *testing.T, c admin.Created) {
 	t.Helper()
 	s.exec(t, `
 		update app.seller_profiles set legal_name = 'Muster Software GmbH', address_line1 = 'Hauptstraße 5',
 		       city = 'München', post_code = '80331', country_code = 'DE', vat_id = 'DE000000001',
+		       contact_name = 'Erika Muster', contact_phone = '+49 89 0000000', contact_email = 'rechnung@seller.example',
+		       iban = 'DE79 0000 0000 1234 5678 90',
 		       jp_registration_number = case (select jurisdiction from app.tenants where id = $1)
 		                                when 'JP' then 'T0000000000001' end
 		where tenant_id = $1`, c.TenantID)
@@ -177,7 +181,7 @@ func TestIssueGermanInvoice(t *testing.T) {
 func TestIssueIncomplete(t *testing.T) {
 	s := newDBServer(t)
 	de := s.tenant(t, "DE")
-	cust := s.customerID(t, de) // city and post code, no street
+	cust := s.customerID(t, de) // city and post code, no street or email
 	id := s.newInvoice(t, de, fmt.Sprintf(`{"customer_id":%q}`, cust))["id"].(string)
 
 	req, resp := s.issueReq(t, de.Key, id, "retry-me", nil)
@@ -188,13 +192,16 @@ func TestIssueIncomplete(t *testing.T) {
 		"/seller_profile/city": "required", "/seller_profile/post_code": "required",
 		"/seller_profile/country_code": "required", "/seller_profile/vat_id": "required",
 		"/customer/address_line1": "required", "/supply_date": "required", "/lines": "required",
+		// Beyond § 14 UStG, for the XRechnung (ADR 0020).
+		"/seller_profile/contact_name": "required", "/seller_profile/contact_phone": "required",
+		"/seller_profile/contact_email": "required", "/seller_profile/iban": "required", "/customer/email": "required",
 	})
 	if n := s.count(t, `select count(*) from app.events where tenant_id = $1`, de.TenantID); n != 0 {
 		t.Errorf("%d events after a failed issue", n)
 	}
 
 	s.completeSeller(t, de)
-	s.exec(t, `update app.customers set address_line1 = 'Musterstraße 1' where id = $1`, cust)
+	s.exec(t, `update app.customers set address_line1 = 'Musterstraße 1', email = 'eingang@kunde.example' where id = $1`, cust)
 	_, resp = s.patchInvoice(t, de.Key, id, `"1"`, `{"supply_period_start":"2026-10-01","supply_period_end":"2026-10-31","lines":`+deLines+`}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("patch: %d", resp.StatusCode)
@@ -231,6 +238,9 @@ func wantErrorPointers(t *testing.T, body []byte, want map[string]string) {
 	}
 	got := map[string]string{}
 	for _, e := range p.Errors {
+		if got[e.Pointer] != "" {
+			t.Errorf("%s is listed twice", e.Pointer)
+		}
 		got[e.Pointer] = e.Code
 	}
 	if !reflect.DeepEqual(got, want) {

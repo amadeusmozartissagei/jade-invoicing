@@ -995,6 +995,7 @@ func partyBody(p store.AppInvoiceParty) api.InvoiceParty {
 		ContactName:          orNull(p.ContactName),
 		ContactPhone:         orNull(p.ContactPhone),
 		ContactEmail:         orNull(p.ContactEmail),
+		Email:                orNull(p.Email),
 		Iban:                 orNull(p.Iban),
 		Bic:                  orNull(p.Bic),
 		AccountName:          orNull(p.AccountName),
