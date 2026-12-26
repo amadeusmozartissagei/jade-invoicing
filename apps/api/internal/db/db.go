@@ -14,8 +14,9 @@ import (
 )
 
 // maxConns is kept small because every server instance gets its own pool and
-// all of them share the Supabase transaction pooler. Revisit with the
-// pooler's client limit before the first load test.
+// all of them share the Supabase transaction pooler. That takes 200 clients
+// on the Free plan and runs 15 transactions at once, so more connections here
+// would only wait there (docs/operations/load-test.md).
 const maxConns = 4
 
 // Config parses url into the pool configuration Open uses. Queries use
