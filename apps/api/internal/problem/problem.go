@@ -41,7 +41,9 @@ var (
 	IdempotencyKeyInUse    = Kind{"idempotency_key_in_use", http.StatusConflict, "Idempotency key in use"}
 	IdempotencyKeyReused   = Kind{"idempotency_key_reused", http.StatusUnprocessableEntity, "Idempotency key reused"}
 
-	ConflictExternalRef = Kind{"conflict_external_ref", http.StatusConflict, "External reference already used"}
+	ConflictExternalRef  = Kind{"conflict_external_ref", http.StatusConflict, "External reference already used"}
+	ConflictSeriesCode   = Kind{"conflict_series_code", http.StatusConflict, "Series code already used"}
+	ConflictSeriesPrefix = Kind{"conflict_series_prefix", http.StatusConflict, "Series could repeat a number"}
 
 	InvoiceNotDraft      = Kind{"invoice_not_draft", http.StatusConflict, "Invoice is not a draft"}
 	InvoiceNotIssued     = Kind{"invoice_not_issued", http.StatusConflict, "Invoice is not issued"}
