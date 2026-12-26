@@ -5,11 +5,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/api"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstore"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/webhook"
 )
 
 // handlers implements the generated strict interface. Operations are added
@@ -18,7 +17,9 @@ import (
 // registerV1), so their paths still answer 404.
 type handlers struct {
 	api.StrictServerInterface
-	files *objstore.Store // nil when Storage is not configured
+	log         *slog.Logger
+	files       *objstore.Store  // nil when Storage is not configured
+	webhookKeys *webhook.Keyring // nil when JADE_WEBHOOK_KEYS is not set
 }
 
 // registerV1 routes the implemented /v1 operations. Each one runs
@@ -28,8 +29,9 @@ type handlers struct {
 //
 // so the handler gets a decoded, contract-valid request and the tenant's
 // transaction in its context.
-func registerV1(mux *http.ServeMux, log *slog.Logger, pool *pgxpool.Pool, files *objstore.Store) {
-	h := &handlers{files: files}
+func registerV1(mux *http.ServeMux, cfg Config) {
+	log, pool := cfg.Logger, cfg.DB
+	h := &handlers{log: log, files: cfg.Files, webhookKeys: cfg.WebhookKeys}
 	strict := api.NewStrictHandlerWithOptions(h, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  bodyError,
 		ResponseErrorHandlerFunc: responseError(log),
@@ -69,6 +71,13 @@ func registerV1(mux *http.ServeMux, log *slog.Logger, pool *pgxpool.Pool, files 
 	route("POST /v1/invoices/{id}/issue", wrapper.IssueInvoice)
 	route("POST /v1/invoices/{id}/void", wrapper.VoidInvoice)
 	route("GET /v1/invoices/{id}/files", wrapper.ListInvoiceFiles)
+	route("GET /v1/webhook-endpoints", wrapper.ListWebhookEndpoints)
+	route("POST /v1/webhook-endpoints", wrapper.CreateWebhookEndpoint)
+	route("GET /v1/webhook-endpoints/{id}", wrapper.GetWebhookEndpoint)
+	route("PATCH /v1/webhook-endpoints/{id}", wrapper.PatchWebhookEndpoint)
+	route("POST /v1/webhook-endpoints/{id}/rotate-secret", wrapper.RotateWebhookSecret)
+	route("GET /v1/webhook-endpoints/{id}/deliveries", wrapper.ListWebhookDeliveries)
+	route("POST /v1/webhook-deliveries/{id}/redeliver", wrapper.RedeliverWebhook)
 }
 
 // requestError and bodyError answer a parameter or body that passed

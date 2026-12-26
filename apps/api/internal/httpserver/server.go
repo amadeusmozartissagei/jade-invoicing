@@ -18,6 +18,7 @@ import (
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/invoicepdf"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstore"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/webhook"
 )
 
 // Config is what the handler needs from its environment.
@@ -37,6 +38,12 @@ type Config struct {
 	Files    *objstore.Store
 	// DrainToken guards POST /internal/queue/drain. Empty admits no one.
 	DrainToken string
+	// WebhookKeys encrypts webhook secrets. Nil when JADE_WEBHOOK_KEYS is
+	// not set: endpoints cannot be created, and deliveries wait (ADR 0022).
+	WebhookKeys *webhook.Keyring
+	// Webhooks sends the deliveries. Nil means webhook.NewSender, which
+	// connects to public addresses only.
+	Webhooks *webhook.Sender
 }
 
 // New returns the API's root handler.
@@ -44,7 +51,7 @@ func New(cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health(cfg.Commit))
 	mux.HandleFunc("GET /readyz", ready(cfg.Logger, cfg.DB))
-	registerV1(mux, cfg.Logger, cfg.DB, cfg.Files)
+	registerV1(mux, cfg)
 	mux.Handle("POST /internal/queue/drain", drainHandler(cfg))
 
 	h := problemsForUnmatched(mux)
