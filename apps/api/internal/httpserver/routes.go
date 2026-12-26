@@ -11,18 +11,16 @@ import (
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/webhook"
 )
 
-// handlers implements the generated strict interface. Operations are added
-// slice by slice; the embedded interface is nil and only satisfies the
-// compiler for the ones not written yet. Those are never routed (see
-// registerV1), so their paths still answer 404.
+// handlers implements the generated strict interface, one method for each
+// operation of the contract. Each one needs a route in registerV1, too
+// (TestEveryOperationIsRouted).
 type handlers struct {
-	api.StrictServerInterface
 	log         *slog.Logger
 	files       *objstore.Store  // nil when Storage is not configured
 	webhookKeys *webhook.Keyring // nil when JADE_WEBHOOK_KEYS is not set
 }
 
-// registerV1 routes the implemented /v1 operations. Each one runs
+// registerV1 routes the /v1 operations. Each one runs
 //
 //	authenticate → [idempotent, for POST | requireIfMatch, for draft PATCH and DELETE]
 //	  → validateRequests → generated wrapper → handler
