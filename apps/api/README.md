@@ -71,12 +71,13 @@ The lost keys keep working until the tenant revokes them with the new one (ADR 0
 echo "k1:$(openssl rand -base64 32)"
 ```
 
-Losing the key makes every stored signing secret unreadable; each client then has to rotate. To change the key, put a new one with a new ID in front (`k2:...,k1:...`). New secrets use it, and old ones still open. Remove the old key when no row names it any more:
+Losing the key makes every stored signing secret unreadable; each client then has to rotate. To change the key, put a new one with a new ID in front (`k2:...,k1:...`) and deploy. New secrets use it, and old ones still open. Then encrypt the old ones again, and remove the old key from the list:
 
-```sql
-select count(*) from app.webhook_endpoints
-where secret_key_id = 'k1' or (previous_secret_key_id = 'k1' and previous_secret_expires_at > now());
+```bash
+DATABASE_URL=... JADE_WEBHOOK_KEYS=k2:...,k1:... go run ./cmd/admin reencrypt-webhook-secrets
 ```
+
+It is one transaction and prints only the number of endpoints. When a secret does not open, it names the endpoint and changes nothing.
 
 ## Making failed files again
 

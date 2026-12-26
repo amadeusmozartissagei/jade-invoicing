@@ -1,7 +1,8 @@
 // Package admin holds operations that run as postgres, outside the API and
 // its row-level security: creating a tenant with its first API key
 // (docs/design/data-model.md, "tenants"), creating a key for a tenant that
-// lost its last one (ADR 0026), and queuing failed files again (ADR 0019).
+// lost its last one (ADR 0026), queuing failed files again (ADR 0019), and
+// encrypting webhook secrets with a new key (ADR 0027).
 // Self-service signup comes with the dashboard.
 package admin
 
