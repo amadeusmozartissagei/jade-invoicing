@@ -168,7 +168,7 @@ func (r *run) handle(ctx context.Context, m Message) error {
 		return r.giveUp(ctx, m, errors.New("too many reads"))
 	}
 	hctx, cancel := context.WithTimeout(ctx, r.MessageTimeout)
-	err := r.call(hctx, m)
+	err := r.call(hctx, r.Handle, m)
 	cancel()
 	if err == nil {
 		r.count(func(c *Counts) { c.Done++ })
@@ -186,16 +186,16 @@ func (r *run) handle(ctx context.Context, m Message) error {
 	return r.giveUp(ctx, m, err)
 }
 
-// call runs the handler and turns a panic into a failure. A worker has its
-// own goroutine, where a panic would end the whole server.
-func (r *run) call(ctx context.Context, m Message) (err error) {
+// call runs a handler and turns a panic into a failure. A worker has its own
+// goroutine, where a panic would end the whole server.
+func (r *run) call(ctx context.Context, h Handler, m Message) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			r.log.Error("panic", "queue", r.Name, "msg_id", m.ID, "panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 			err = errors.New("the handler panicked")
 		}
 	}()
-	return r.Handle(ctx, m)
+	return h(ctx, m)
 }
 
 func (r *run) count(add func(*Counts)) {
@@ -207,7 +207,7 @@ func (r *run) count(add func(*Counts)) {
 func (r *run) giveUp(ctx context.Context, m Message, cause error) error {
 	r.log.Error("queue message given up", "queue", r.Name, "msg_id", m.ID, "attempt", m.Attempt, "error", cause)
 	if r.GivenUp != nil {
-		if err := r.GivenUp(ctx, m); err != nil {
+		if err := r.call(ctx, r.GivenUp, m); err != nil {
 			return fmt.Errorf("give up %s %d: %w", r.Name, m.ID, err)
 		}
 	}
