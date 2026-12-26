@@ -2,6 +2,8 @@
 
 **Status: second version, 2026-12-26,** after a review by two other models (GPT Astra 6.3 and Gemini Helium). It replaces the phase list that used to be in `CLAUDE.md`. Hamza asked for the review and left the decisions to the agent. Both reviewers agreed to this version. Based on [the evaluation](research/2026-12-26-project-evaluation.md).
 
+**All slices below are merged and deployed since 2026-12-27.** New work needs a new slice here first.
+
 ## Goal
 
 A stranger opens the README, tries the live demo without signing up, and sees a German invoice go from draft to a validated ZUGFeRD file and a signed webhook, and a Japanese one to a qualified invoice.

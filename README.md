@@ -27,7 +27,7 @@ jade-invoicing は、日本とドイツの税制に沿って請求書を発行�
 
 ## Status
 
-Under construction, in public. The order of work is in the [roadmap](docs/roadmap.md).
+Every slice of the [roadmap](docs/roadmap.md) is built and deployed.
 
 | Area | State |
 |---|---|
@@ -40,7 +40,7 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | Payments | Works. `invoice.paid` is sent once, when the payments reach the amount due |
 | Erasure and export | Works. Erasing a customer keeps only what tax law asks for, and the database refuses to delete an issued document before its retention period is over |
 | Number series and API keys | Works. Two series can never give the same number, and a tenant cannot revoke its last key |
-| Operations | Works. An alert comes before a free quota is full or when the worker stops. There is a [threat model](docs/security/threat-model.md), a [load test](docs/operations/load-test.md), and a [runbook](docs/operations/runbook.md). There are no backups: the free plan has none, and all data is invented |
+| Operations | Works. An alert comes before the database or the file storage is full, and when the worker stops. Vercel's own quotas are watched only when the owner adds a token for them. There is a [threat model](docs/security/threat-model.md), a [load test](docs/operations/load-test.md), and a [runbook](docs/operations/runbook.md). There are no backups: the free plan has none, and all data is invented |
 | Live demo | Works. One guided page in English and Japanese, on the public API. Limited to 12 runs a day for each country, because issued invoices stay for years |
 
 The [OpenAPI contract](openapi/openapi.yaml) describes 32 operations. All of them work.
