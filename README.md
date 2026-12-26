@@ -18,7 +18,7 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | Area | State |
 |---|---|
 | Customers, drafts, tax calculation, issue, void, correct | Works |
-| PDF for Germany and Japan | Works |
+| PDF for Germany and Japan | Works. The API shows whether a file is pending, ready, or failed, and a failed one can be made again |
 | ZUGFeRD e-invoices | The file is built and passes veraPDF, Mustang, and KoSIT; not part of issuing yet |
 | XRechnung e-invoices | Next |
 | Webhooks | Events are recorded; delivery is not built yet |

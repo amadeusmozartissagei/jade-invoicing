@@ -75,8 +75,12 @@ _Avoid_: Counter, sequence, numbering scheme
 ## Money and tax
 
 **Supply date**:
-The date the goods or services were supplied, or the period they were supplied over; in Japan 取引年月日.
+The date the goods or services were supplied, or the period they were supplied over; in Japan 取引年月日. On a Japanese credit note it is the return date.
 _Avoid_: Delivery date, service date, transaction date
+
+**Return date**:
+The day a return, discount, or rebate is made, 返還等の年月日; a Japanese credit note states it next to the supply date of the invoice it credits.
+_Avoid_: Refund date, credit date
 
 **Issue date**:
 The date a document was issued, in the tenant's time zone.
@@ -107,6 +111,10 @@ _Avoid_: Archive period, TTL
 **Document file**:
 A rendered, archived file of an issued document, such as its PDF; it is never rendered again.
 _Avoid_: Attachment, export, printout
+
+**File job**:
+The work of making one document file that does not exist yet: pending while it is being tried, failed once all attempts are used.
+_Avoid_: Task, render request
 
 **ZUGFeRD file**:
 A German document file that shows the document as a PDF and carries it as XML; the XML is the invoice for tax purposes.
