@@ -79,17 +79,16 @@ func TestRequestIDIgnoresClientValue(t *testing.T) {
 }
 
 // An unknown /v1 resource gets the contract's not_found problem. The response
-// is checked against the 404 that openapi.yaml declares for listPayments (not
-// routed yet), so a drift between this writer and the Problem schema
-// fails here.
+// is checked against the 404 that openapi.yaml declares for listPayments, so a
+// drift between this writer and the Problem schema fails here.
 func TestUnmatchedRouteIsNotFoundProblem(t *testing.T) {
-	r := httptest.NewRequest("GET", "/v1/invoices/0b6c5e2e-1111-4222-8333-944455556666/payments", nil)
-	resp := serve(newHandler(t), r)
+	resp := serve(newHandler(t), httptest.NewRequest("GET", "/v1/nothing-here", nil))
 
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
-	contracttest.ValidateResponse(t, r, resp)
+	declared := httptest.NewRequest("GET", "/v1/invoices/0b6c5e2e-1111-4222-8333-944455556666/payments", nil)
+	contracttest.ValidateResponse(t, declared, resp)
 	p := decodeProblem(t, resp)
 	if p.Code != "not_found" || p.Status != 404 || !strings.HasSuffix(p.Type, "#not_found") {
 		t.Errorf("problem = %+v", p)
