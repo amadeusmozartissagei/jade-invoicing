@@ -121,6 +121,12 @@ The credit note of a void had the note `Voids invoice 4: <reason>`, which the PD
 
 The project's icon is 玉 (jade), which is written in five strokes, and an invoice here has five steps. So each step writes one stroke. The page is a ledger: ruled paper, double red lines, a seal for Japan, and a dated office stamp for Germany. Motion runs only for visitors who did not ask for less.
 
+### D14. The page waits 15 seconds for an answer, then says so
+
+*Added on 2026-12-27, decided by the agent.* A check of the live page found a button that said "Creating the draft…" for 20 seconds and would never have stopped. The server had answered `201`; the browser never asked for the next page. About 230 more tries, live and local, did not repeat it, so the cause is not proven. The most likely one is an answer that got lost on the network.
+
+What is certain is that the page had no limit for that case. For a browser, an answer that never comes is not an error, and the Next.js router waits for ever too. Now every request of the page goes through `lib/ask.ts`, which gives up after 15 seconds. A page change that takes as long becomes a normal page load. The server gives up on a request to the API after 12 seconds, so its own message normally comes first. Trying again is safe: a step cannot happen twice (D6), and a second start only uses one more of the visitor's runs.
+
 ### Dependencies
 
 Exact versions, with a lockfile. `npm audit` reported nothing on 2026-12-26.

@@ -1,5 +1,6 @@
 "use client"
 import { useEffect, useRef, useState } from "react"
+import { ask } from "@/lib/ask"
 import type { Text } from "@/lib/text"
 
 interface Props {
@@ -19,7 +20,7 @@ export function PdfPage({ url, name, sha256, t }: Props) {
     let stale = false
     let release = () => {}
     async function draw() {
-      const [pdfjs, response] = await Promise.all([import("pdfjs-dist"), fetch(url)])
+      const [pdfjs, response] = await Promise.all([import("pdfjs-dist"), ask(url)])
       if (!response.ok) throw new Error(`status ${response.status}`)
       const data = await response.arrayBuffer()
       const hash = await crypto.subtle.digest("SHA-256", data)

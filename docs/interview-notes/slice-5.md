@@ -54,7 +54,7 @@ The decisions and their sources are in [ADR 0023](../adr/0023-public-demo.md).
 
 ## How it was checked
 
-- 36 unit tests, and 12 tests in a real browser against the real API with a local database.
+- 36 unit tests, and 14 tests in a real browser against the real API with a local database.
 - The browser tests also run an accessibility check in each main state, one whole run with only the keyboard on a phone, and the page without motion.
 - 52 mutations: a rule is broken on purpose, and a test has to fail.
 

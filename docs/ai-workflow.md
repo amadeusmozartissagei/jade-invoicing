@@ -447,3 +447,12 @@ By the same agent, right after the first part, on a branch of its own. The brief
 - **Left to the owner.** The token for Vercel's quota can also deploy, because Vercel has no smaller one. The workflow works without it and says so.
 - **Not strictly test-first.** The tests for the new command failed first. Those of the status check were written together with the code.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-27: Checks in production after the last merge
+
+By the agent that coordinated the slices, not by the ones that built them.
+
+- **Production, slice by slice.** After each merge, a script used the live API as a client would, and KoSIT and Mustang checked files that production had made. This covers what the entries above list as not checked: the demo's setup, the webhooks, and the status check.
+- **One failure in eight runs of the demo.** The four live runs passed on the first day. On the second day, one of four never left the start page. A second try would have passed, and the finding would have been lost. The logs showed that the server had answered. The page had no time limit for an answer that never arrives (ADR 0023, D14).
+- **The cause is not proven.** About 230 more tries did not repeat it. The fix covers the effect, and two tests that lose an answer on purpose failed before it.
+- **A new test that could have failed on some days.** It shared a visitor with another test, and the runs a visitor gets depend on the date. It has a visitor of its own now.
