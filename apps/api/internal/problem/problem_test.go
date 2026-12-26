@@ -22,7 +22,7 @@ func TestKindsMatchErrorsDoc(t *testing.T) {
 		IdempotencyKeyRequired, IdempotencyKeyInUse, IdempotencyKeyReused, ConflictExternalRef,
 		InvoiceNotDraft, InvoiceNotIssued, PreconditionFailed, PreconditionRequired,
 		InvoiceIncomplete, CreditExceedsInvoice, CorrectionNotAllowed, PaymentNotAllowed,
-		ConflictSeriesCode, ConflictSeriesPrefix,
+		ConflictSeriesCode, ConflictSeriesPrefix, CannotRevokeCurrentKey, LimitReached,
 		DeliveryNotDead, EndpointDisabled, WebhooksUnavailable} {
 		want := fmt.Sprintf("### `%s`\n\n`%d` · **%s.**", k.Code, k.Status, k.Title)
 		if !strings.Contains(text, want) {
