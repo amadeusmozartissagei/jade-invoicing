@@ -466,5 +466,6 @@ Still open: how the API writes to Supabase Storage without spreading the service
 ## Sources
 
 - **[BMF-2026]**, **[BMF-FAQ]**, **[UStG-12]**, **[UStG-14b]**: see [germany-e-invoicing.md](../domain/germany-e-invoicing.md#sources).
+- **[UStG-13b]**, **[UStG-19]**: see [germany-invoices-without-vat.md](../domain/germany-invoices-without-vat.md#sources).
 - **[BR-…]** rules: see [germany-en16931-calculation.md](../domain/germany-en16931-calculation.md#sources).
-- **[NTA-EN]**, **[NTA-LEAFLET]**, **[NTA-QA-57]**, **[NTA-QA-FULL]**: see [japan-qualified-invoice.md](../domain/japan-qualified-invoice.md#sources).
+- **[NTA-EN]**, **[NTA-FOOD-QA]**, **[NTA-LEAFLET]**, **[NTA-QA-57]**, **[NTA-QA-FULL]**: see [japan-qualified-invoice.md](../domain/japan-qualified-invoice.md#sources).
