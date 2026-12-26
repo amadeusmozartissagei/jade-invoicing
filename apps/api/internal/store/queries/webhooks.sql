@@ -7,6 +7,9 @@ insert into app.webhook_endpoints (id, tenant_id, url, event_types, enabled, sec
 values (@id, app.current_tenant_id(), @url, @event_types, @enabled, @secret_ciphertext, @secret_key_id)
 returning *;
 
+-- name: CountWebhookEndpoints :one
+select count(*) from app.webhook_endpoints;
+
 -- name: GetWebhookEndpoint :one
 select * from app.webhook_endpoints where id = @id;
 

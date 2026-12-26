@@ -32,6 +32,11 @@ const (
 	deliveryReads      = 25
 )
 
+// maxWebhookEndpoints is how many endpoints a tenant can have, disabled ones
+// included, because none is ever deleted. Each event goes to every enabled
+// endpoint, so this bounds what one tenant can send to one victim (ADR 0023).
+const maxWebhookEndpoints = 5
+
 // deliveryQueue is the drain's part for webhooks.
 func deliveryQueue(cfg Config) worker.Queue {
 	sender := cfg.Webhooks
@@ -67,9 +72,23 @@ func (h *handlers) CreateWebhookEndpoint(ctx context.Context, req api.CreateWebh
 			},
 		}, nil
 	}
+	q := queries(ctx)
+	if err := q.LockTenant(ctx); err != nil {
+		return nil, fmt.Errorf("lock tenant: %w", err)
+	}
+	if n, err := q.CountWebhookEndpoints(ctx); err != nil {
+		return nil, fmt.Errorf("count webhook endpoints: %w", err)
+	} else if n >= maxWebhookEndpoints {
+		return api.CreateWebhookEndpoint409ApplicationProblemPlusJSONResponse{
+			ConflictApplicationProblemPlusJSONResponse: api.ConflictApplicationProblemPlusJSONResponse{
+				Body: problem.New(problem.LimitReached, RequestID(ctx), fmt.Sprintf(
+					"A tenant can have %d webhook endpoints, disabled ones included. Change one that is not used any more.", maxWebhookEndpoints)),
+			},
+		}, nil
+	}
 	id, secret := uuid.New(), webhook.NewSecret()
 	sealed, keyID := h.webhookKeys.Seal(id, secret)
-	e, err := queries(ctx).InsertWebhookEndpoint(ctx, store.InsertWebhookEndpointParams{
+	e, err := q.InsertWebhookEndpoint(ctx, store.InsertWebhookEndpointParams{
 		ID: id, Url: in.Url, EventTypes: eventTypes(in.EventTypes), Enabled: in.Enabled == nil || *in.Enabled,
 		SecretCiphertext: sealed, SecretKeyID: keyID,
 	})

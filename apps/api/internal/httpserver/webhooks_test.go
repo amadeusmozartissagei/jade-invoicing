@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -457,4 +458,39 @@ func TestRedeliver(t *testing.T) {
 	if got := s.audits(t, d[0]); got != "api_key webhook_delivery.redeliver {}" {
 		t.Errorf("audit = %q", got)
 	}
+}
+
+// ADR 0023, criterion 12: a tenant has at most five endpoints, disabled ones
+// included, also when it creates them all at once.
+func TestWebhookEndpointsPerTenantAreLimited(t *testing.T) {
+	s := newWebhookServer(t, testWebhookKey1)
+	c := s.tenant(t, "DE")
+	const attempts = maxWebhookEndpoints + 3
+	statuses := make([]int, attempts)
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Go(func() {
+			_, resp := s.send(t, c.Key, "POST", "/v1/webhook-endpoints", `{"url":"https://hooks.example.com/","enabled":false}`,
+				map[string]string{"Idempotency-Key": uuid.NewString()})
+			statuses[i] = resp.StatusCode
+		})
+	}
+	wg.Wait()
+	created := 0
+	for _, status := range statuses {
+		if status == http.StatusCreated {
+			created++
+		}
+	}
+	if created != maxWebhookEndpoints {
+		t.Errorf("created %d endpoints, want %d; statuses %v", created, maxWebhookEndpoints, statuses)
+	}
+
+	req, resp := s.send(t, c.Key, "POST", "/v1/webhook-endpoints", `{"url":"https://hooks.example.com/"}`, map[string]string{"Idempotency-Key": "one more"})
+	wantProblem(t, req, resp, http.StatusConflict, "limit_reached")
+
+	// One that is there can be pointed elsewhere, and another tenant has its own five.
+	list, _ := s.call(t, c.Key, "GET", "/v1/webhook-endpoints", "", "", http.StatusOK)
+	s.call(t, c.Key, "PATCH", "/v1/webhook-endpoints/"+ids(list)[0], `{"url":"https://hooks.example.com/new","enabled":true}`, "", http.StatusOK)
+	s.newEndpoint(t, s.tenant(t, "JP"), `{"url":"https://hooks.example.com/"}`)
 }

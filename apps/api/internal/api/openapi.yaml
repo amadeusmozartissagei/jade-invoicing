@@ -797,6 +797,9 @@ paths:
         The URL must be `https://` on port 443, without a user name or password (`url_not_allowed`). Private,
         loopback, link-local, and other reserved addresses are never contacted: a URL that names one as a
         number is refused here, and a host name is checked each time an event is sent.
+
+        A tenant can have 5 endpoints, disabled ones included (`limit_reached`). Change the `url` of one
+        that is no longer used instead of creating another.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
