@@ -495,7 +495,8 @@ type Customer struct {
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
 	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+	// business. It also decides whether reverse charge is possible. When null, `country_code`
 	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
@@ -560,7 +561,8 @@ type CustomerCreate struct {
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
 	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+	// business. It also decides whether reverse charge is possible. When null, `country_code`
 	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 
@@ -623,7 +625,8 @@ type CustomerFields struct {
 	Email nullable.Nullable[openapi_types.Email] `json:"email,omitempty"`
 
 	// EstablishedInDe With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-	// established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+	// established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+	// business. It also decides whether reverse charge is possible. When null, `country_code`
 	// `DE` counts as established (ADR 0020).
 	EstablishedInDe nullable.Nullable[bool] `json:"established_in_de,omitempty"`
 

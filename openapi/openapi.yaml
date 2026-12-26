@@ -565,7 +565,10 @@ paths:
         - `409 invoice_incomplete` lists everything that is missing in `errors`; complete it and issue again.
         - A German document for a business established in Germany must be able to become an XRechnung. Without
           the seller's contact person, phone, email, and IBAN, or the customer's `email`, it fails with
-          `409 invoice_incomplete` and uses no number (ADR 0020).
+          `409 invoice_incomplete` and uses no number (ADR 0020). The invoice of a small business (`tax_category`
+          `E`) needs none of these.
+        - Reverse charge (`AE`) fails the same way unless both sides are businesses established in Germany
+          (ADR 0024).
         - Issuing a `corrected_invoice` moves the original to `corrected`; issuing a `credit_note` fails with
           `409 credit_exceeds_invoice` if all credit notes together would exceed the original's total.
         - `If-Match` is optional; when given, the draft must still have that version.
@@ -646,8 +649,8 @@ paths:
         still being made from one that needs attention. Both lists are empty for a draft (ADR 0019).
 
         A German document has a `pdf`, which carries the same invoice as XML (ZUGFeRD, profile EN 16931), and an
-        `xrechnung`. For a customer who is not a business established in Germany, the `xrechnung` is only made
-        when the data it needs is complete. A Japanese document has a `pdf` (ADR 0020).
+        `xrechnung`. For a customer who is not a business established in Germany, and for the invoice of a small
+        business, the `xrechnung` is only made when the data it needs is complete. A Japanese document has a `pdf` (ADR 0020).
       responses:
         '200':
           description: The files
@@ -1436,7 +1439,8 @@ components:
           type: [boolean, 'null']
           description: |
             With `kind`, decides whether an E-Rechnung is required: a German document for a `business` that is
-            established in Germany is only issued when it can become an XRechnung. When null, `country_code`
+            established in Germany is only issued when it can become an XRechnung, unless the seller is a small
+            business. It also decides whether reverse charge is possible. When null, `country_code`
             `DE` counts as established (ADR 0020).
         default_buyer_reference:
           type: [string, 'null']

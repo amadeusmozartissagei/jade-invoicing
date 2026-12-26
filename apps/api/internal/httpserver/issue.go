@@ -437,10 +437,10 @@ func partiesComplete(t store.AppTenant, s store.AppSellerProfile, c store.AppCus
 // domesticB2B reports whether a document is for a supply between two
 // businesses established in Germany. Then § 14 Abs. 2 UStG demands an
 // E-Rechnung, unless the seller is a small business, so it can only be issued
-// if it can become an XRechnung (ADR 0020, X4), and the VAT can be shifted to the buyer (ADR 0024, T5). The
-// customer's country decides when nobody said where it is established. A
-// missing country counts as Germany: it has to be filled in anyway, and this
-// way the client hears of everything at once.
+// if it can become an XRechnung (ADR 0020, X4), and the VAT can be shifted to
+// the buyer (ADR 0024, T5). The customer's country decides when nobody said
+// where it is established. A missing country counts as Germany: it has to be
+// filled in anyway, and this way the client hears of everything at once.
 func domesticB2B(s store.AppSellerProfile, c store.AppCustomer) bool {
 	inGermany := func(country *string) bool { return country == nil || *country == "" || *country == "DE" }
 	established := inGermany(c.CountryCode)
