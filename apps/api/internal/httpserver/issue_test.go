@@ -721,6 +721,67 @@ func TestJapaneseCreditNoteUsesTheOriginalRate(t *testing.T) {
 	wantFieldErrors(t, req, resp, map[string]string{"/lines/0/tax_rate": "rate_not_valid"})
 }
 
+// ADR 0024, criteria 1 and 2: food in Japan is taxed at 1% from 1 April 2027
+// to 31 March 2029 [NTA-FOOD-QA 問1-1]. 8% goes on for newspapers and for the
+// transitional cases, and a period that crosses a change can state both.
+func TestJapaneseFoodRate(t *testing.T) {
+	s := newDBServer(t)
+	jp, de := s.tenant(t, "JP"), s.tenant(t, "DE")
+	jpCust, deCust := s.customerID(t, jp), s.customerID(t, de)
+	const (
+		day    = `"supply_date":%q`
+		period = `"supply_period_start":%q,"supply_period_end":%q`
+	)
+	for _, tc := range []struct {
+		name, dates string
+		rates       map[string]bool
+	}{
+		{"last day at 8%", fmt.Sprintf(day, "2027-03-31"), map[string]bool{"1": false, "8": true, "10": true}},
+		{"first day at 1%", fmt.Sprintf(day, "2027-04-01"), map[string]bool{"1": true, "8": true, "10": true}},
+		{"last day at 1%", fmt.Sprintf(day, "2029-03-31"), map[string]bool{"1": true, "8": true, "10": true}},
+		{"8% again", fmt.Sprintf(day, "2029-04-01"), map[string]bool{"1": false, "8": true, "10": true}},
+		{"month into the change", fmt.Sprintf(period, "2027-03-16", "2027-04-15"), map[string]bool{"1": true, "8": true}},
+		{"month out of the change", fmt.Sprintf(period, "2029-03-16", "2029-04-15"), map[string]bool{"1": true, "8": true}},
+		{"month before", fmt.Sprintf(period, "2027-03-01", "2027-03-31"), map[string]bool{"1": false}},
+		{"month after", fmt.Sprintf(period, "2029-04-01", "2029-04-30"), map[string]bool{"1": false}},
+	} {
+		for rate, ok := range tc.rates {
+			req, resp := s.createInvoice(t, jp.Key, uuid.NewString(), fmt.Sprintf(
+				`{"customer_id":%q,%s,"lines":[{"name":"Tea","quantity":"1","unit_price":"100","tax_rate":%q}]}`, jpCust, tc.dates, rate))
+			if ok {
+				if resp.StatusCode != http.StatusCreated {
+					t.Errorf("%s, %s%%: %d %s", tc.name, rate, resp.StatusCode, readAll(t, resp))
+				}
+				continue
+			}
+			wantFieldErrors(t, req, resp, map[string]string{"/lines/0/tax_rate": "rate_not_valid"})
+		}
+	}
+
+	// Criterion 5: food sold at 1% and returned after the change is returned
+	// at 1%, and at no other rate [NTA-FOOD-QA 問1-5].
+	s.completeSeller(t, jp)
+	sale := s.issueOK(t, jp, s.newInvoice(t, jp, fmt.Sprintf(`{"customer_id":%q,"supply_date":"2029-03-31",`+
+		`"lines":[{"name":"Tea","quantity":"10","unit_price":"1000","tax_rate":"1"}]}`, jpCust))["id"].(string))["id"].(string)
+	credit := func(rate string) string {
+		return fmt.Sprintf(`{"document_type":"credit_note","preceding_invoice_id":%q,"supply_date":"2029-04-10",`+
+			`"lines":[{"name":"Tea, returned","quantity":"1","unit_price":"1000","tax_rate":%q}]}`, sale, rate)
+	}
+	wantFields(t, s.issueOK(t, jp, s.newInvoice(t, jp, credit("1"))["id"].(string)), map[string]any{"tax_total": "10"})
+	req, resp := s.createInvoice(t, jp.Key, uuid.NewString(), credit("8"))
+	wantFieldErrors(t, req, resp, map[string]string{"/lines/0/tax_rate": "rate_not_valid"})
+
+	// Germany: the last day of the period decides, as before. 19% is in the
+	// table from 1 January 2025.
+	for end, want := range map[string]int{"2025-01-31": http.StatusCreated, "2024-12-31": http.StatusUnprocessableEntity} {
+		_, resp := s.createInvoice(t, de.Key, uuid.NewString(), fmt.Sprintf(`{"customer_id":%q,`+period+
+			`,"lines":[{"name":"a","quantity":"1","unit_price":"1","tax_rate":"19"}]}`, deCust, "2024-12-01", end))
+		if resp.StatusCode != want {
+			t.Errorf("Germany, period to %s: %d, want %d", end, resp.StatusCode, want)
+		}
+	}
+}
+
 // Germany is unchanged: a credit note's rates are checked on its own date.
 func TestGermanCreditNoteRatesFollowItsOwnDate(t *testing.T) {
 	s := newDBServer(t)

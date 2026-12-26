@@ -223,6 +223,44 @@ func TestJapaneseInvoiceShowsRequiredItems(t *testing.T) {
 	}
 }
 
+// ADR 0024, criteria 3 and 4. From 1 April 2027 to 31 March 2029 food is
+// taxed at 1% while newspapers stay at 8%; both are reduced rates.
+func TestJapaneseReducedRateMarks(t *testing.T) {
+	r := renderer(t)
+	doc := func(rates ...string) invoicepdf.Input {
+		in := japaneseInvoice()
+		in.Lines, in.Breakdown = nil, nil
+		for _, rate := range rates {
+			in.Lines = append(in.Lines, invoicepdf.Line{
+				Name: "品目" + rate, Quantity: d("1"), UnitCode: "C62", UnitPrice: d("90"), TaxRate: d(rate), NetAmount: d("90"),
+			})
+			in.Breakdown = append(in.Breakdown, invoicepdf.TaxSubtotal{
+				TaxRate: d(rate), TaxableAmount: d("90"), TaxAmount: d("90").Mul(d(rate)).Shift(-2).Floor(),
+			})
+		}
+		return in
+	}
+	for _, tc := range []struct {
+		name  string
+		rates []string
+		want  []string
+		marks int // how often ※ is on the page: once per line, and in the note
+	}{
+		{"8% only", []string{"10", "8"}, []string{"品目8 ※", "※は軽減税率対象", "8%対象", "90円 7円"}, 2},
+		{"1% only", []string{"10", "1.00"}, []string{"品目1.00 ※", "※は軽減税率対象", "1%対象", "90円 0円"}, 2},
+		{"both", []string{"10", "8", "1", "1"}, []string{"品目8 ※8%", "品目1 ※1%", "※8%・※1%は軽減税率対象"}, 5},
+		{"standard only", []string{"10"}, []string{"10%対象", "90円 9円"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := text(t, r, doc(tc.rates...))
+			assertContains(t, got, tc.want...)
+			if n := strings.Count(got, "※"); n != tc.marks {
+				t.Errorf("%d marks, want %d\n%s", n, tc.marks, got)
+			}
+		})
+	}
+}
+
 // Criterion 7: titles per jurisdiction and type, and the reference to the
 // preceding invoice on credit notes and corrected invoices.
 func TestTitlesAndPrecedingReference(t *testing.T) {
@@ -373,6 +411,13 @@ func TestWriteSamples(t *testing.T) {
 			samples[j+"-"+strings.ReplaceAll(typ, "_", "-")+".pdf"] = in
 		}
 	}
+	food := japaneseInvoice() // both reduced rates (ADR 0024)
+	food.Lines = append(food.Lines, invoicepdf.Line{
+		Name: "緑茶（4月分）", Quantity: d("4"), UnitCode: "C62", UnitPrice: d("1200"), TaxRate: d("1"), NetAmount: d("4800"),
+	})
+	food.Breakdown = append(food.Breakdown, invoicepdf.TaxSubtotal{TaxRate: d("1"), TaxableAmount: d("4800"), TaxAmount: d("48")})
+	food.TaxExclusiveTotal, food.TaxTotal, food.TaxInclusiveTotal, food.AmountDue = d("14600"), d("932"), d("15532"), d("15532")
+	samples["jp-invoice-both-reduced-rates.pdf"] = food
 	for name, in := range samples {
 		pdf, err := r.Render(context.Background(), in)
 		if err != nil {

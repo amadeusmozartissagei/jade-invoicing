@@ -11,15 +11,15 @@ select id from app.number_series where id = @id;
 select id from app.number_series where code = 'default';
 
 -- name: RateIsValid :one
--- A line's rate must be valid for the jurisdiction on the supply date
--- (data-model.md, "tax_rates").
+-- A line's rate must be valid for the jurisdiction on some day of the given
+-- range, which is one day for a supply date (data-model.md, "tax_rates").
 select exists (
   select 1 from app.tax_rates
   where jurisdiction = @jurisdiction
     and tax_category = @tax_category
     and rate = @rate
-    and valid_from <= @on_date::date
-    and (valid_to is null or valid_to >= @on_date::date)
+    and valid_from <= @last_day::date
+    and (valid_to is null or valid_to >= @first_day::date)
 )::boolean as valid;
 
 -- name: CreateInvoice :one

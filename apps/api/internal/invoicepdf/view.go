@@ -2,6 +2,7 @@ package invoicepdf
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -145,11 +146,34 @@ var locales = map[string]locale{
 	},
 }
 
-// reducedRate is Japan's reduced consumption tax rate. Lines taxed at it are
-// marked ※ on a qualified invoice (NTA required item 3).
-var reducedRate = decimal.NewFromInt(8)
+// reducedRates are Japan's reduced consumption tax rates: 8%, and 1% on food
+// from April 2027 to March 2029. Lines taxed at them are marked on a qualified
+// invoice (NTA required item 3).
+var reducedRates = []decimal.Decimal{decimal.NewFromInt(8), decimal.NewFromInt(1)}
 
 const reducedMark = "※"
+
+// reducedMarks returns the mark of each reduced rate that lines use, in the
+// order of reducedRates. One mark serves while there is one rate. When a
+// document has both, for example a newspaper at 8% and food at 1%, each mark
+// names its rate. The NTA would accept one mark for both [NTA-FOOD-QA 問2-2];
+// two tell the reader which rate a marked line has (ADR 0024).
+func (l locale) reducedMarks(lines []Line) (marks []string, of func(rate decimal.Decimal) string) {
+	byRate := map[string]string{}
+	for _, r := range reducedRates {
+		if slices.ContainsFunc(lines, func(ln Line) bool { return ln.TaxRate.Equal(r) }) {
+			byRate[r.String()] = reducedMark
+			marks = append(marks, reducedMark)
+		}
+	}
+	if len(marks) > 1 {
+		for i, r := range reducedRates {
+			marks[i] += l.rate(r)
+			byRate[r.String()] = marks[i]
+		}
+	}
+	return marks, func(rate decimal.Decimal) string { return byRate[rate.String()] }
+}
 
 func buildView(in Input) (view, error) {
 	l, ok := locales[in.Jurisdiction]
@@ -222,12 +246,15 @@ func buildView(in Input) (view, error) {
 		add(l.orderRef, s)
 	}
 
-	marked := false
+	var marks []string
+	markOf := func(decimal.Decimal) string { return "" }
+	if jp {
+		marks, markOf = l.reducedMarks(in.Lines)
+	}
 	for i, ln := range in.Lines {
 		name := ln.Name
-		if jp && ln.TaxRate.Equal(reducedRate) {
-			name += " " + reducedMark
-			marked = true
+		if m := markOf(ln.TaxRate); m != "" {
+			name += " " + m
 		}
 		desc := ln.Description
 		if ln.PeriodStart != nil && ln.PeriodEnd != nil {
@@ -268,8 +295,8 @@ func buildView(in Input) (view, error) {
 	}
 	v.Totals[len(v.Totals)-1].Payable = true
 
-	if marked {
-		v.Notes = append(v.Notes, reducedMark+"は軽減税率対象")
+	if len(marks) > 0 {
+		v.Notes = append(v.Notes, strings.Join(marks, "・")+"は軽減税率対象")
 	}
 	if s := deref(in.PaymentTerms); s != "" {
 		v.Notes = append(v.Notes, l.paymentTerms+": "+s)
