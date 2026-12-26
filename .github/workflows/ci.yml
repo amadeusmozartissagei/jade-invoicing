@@ -141,3 +141,49 @@ jobs:
         run: sh scripts/validate-xml.sh "$RUNNER_TEMP/xml"
       - name: Validate the PDFs with veraPDF, Mustang, and KoSIT
         run: sh scripts/validate-pdfs.sh "$RUNNER_TEMP/pdf"
+
+  # The public page against the real API (ADR 0023). internal/demoserver keeps
+  # files in memory, so only the database comes from Supabase.
+  demo:
+    name: Demo page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/demo
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/demo/package-lock.json
+      - run: npm ci
+      - name: Generated types are up to date
+        run: |
+          npm run types:api
+          git diff --exit-code -- lib/openapi.gen.ts || { echo "::error::Run 'npm run types:api' in apps/demo and commit the result"; exit 1; }
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359 # v3.0.1
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+      - name: Start Postgres and apply migrations
+        working-directory: .
+        run: supabase start -x gotrue,realtime,imgproxy,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+      - name: Fetch Typst and Chromium
+        run: |
+          (cd ../api && sh scripts/fetch-typst.sh)
+          npx playwright install --with-deps chromium-headless-shell
+      - name: End-to-end test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:44322/postgres
+        run: npm run e2e
