@@ -105,8 +105,12 @@ func TestOutcomes(t *testing.T) {
 		"dropped connection": {func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, Result{Error: "connection failed"}},
 	} {
 		s, u := receiver(t, tc.handler)
+		start := time.Now()
 		if got := s.Send(t.Context(), Message{URL: u}); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%s: took %v", name, took)
 		}
 	}
 }
