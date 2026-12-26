@@ -52,7 +52,7 @@ func ParseKeyring(s string) (*Keyring, error) {
 // Seal encrypts the secret of one endpoint and names the key it used. The
 // endpoint is authenticated too, so the ciphertext opens for no other one.
 func (k *Keyring) Seal(endpoint uuid.UUID, secret []byte) (ciphertext []byte, keyID string) {
-	return k.keys[k.current].Seal(nil, nil, secret, endpoint[:]), k.current
+	return k.keys[k.current].Seal(nil, nil, secret, endpoint[:]), k.current //nolint:gosec // G407: this AEAD makes its own nonce and wants none
 }
 
 // Open decrypts what Seal returned for the same endpoint.
