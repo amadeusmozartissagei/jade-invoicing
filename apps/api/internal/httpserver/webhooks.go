@@ -22,6 +22,29 @@ import (
 // secret leaves the API in one response, the one that creates it; everywhere
 // else it is encrypted or absent.
 
+// Delivery settings (ADR 0022, V5 and V6). An attempt may take the receiver's
+// 15 seconds and 2 for the database. Most of that is waiting, so many run at
+// once. Ten reads are the ten attempts; the others are for attempts that
+// were cut off before they were recorded.
+const (
+	deliveryWorkers    = 16
+	deliveryPerMessage = webhook.Timeout + 2*time.Second
+	deliveryReads      = 25
+)
+
+// deliveryQueue is the drain's part for webhooks.
+func deliveryQueue(cfg Config) worker.Queue {
+	sender := cfg.Webhooks
+	if sender == nil {
+		sender = webhook.NewSender()
+	}
+	return worker.Queue{
+		Name: worker.DeliveryQueue, Handle: worker.Deliver(cfg.DB, cfg.Logger, cfg.WebhookKeys, sender),
+		GivenUp: worker.DeliveryGivenUp(cfg.DB), MaxAttempts: deliveryReads, Visibility: drainVisibility,
+		Workers: deliveryWorkers, MessageTimeout: deliveryPerMessage,
+	}
+}
+
 const (
 	codeURLNotAllowed    = "url_not_allowed"
 	auditWebhookEndpoint = "webhook_endpoint"

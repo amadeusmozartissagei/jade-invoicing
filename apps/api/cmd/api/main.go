@@ -19,6 +19,7 @@ import (
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/httpserver"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/invoicepdf"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstore"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/webhook"
 )
 
 func main() {
@@ -58,12 +59,13 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: ":" + port,
 		Handler: httpserver.New(httpserver.Config{
-			Logger:     log,
-			Commit:     os.Getenv("VERCEL_GIT_COMMIT_SHA"),
-			DB:         pool,
-			Renderer:   renderer,
-			Files:      files,
-			DrainToken: drainToken,
+			Logger:      log,
+			Commit:      os.Getenv("VERCEL_GIT_COMMIT_SHA"),
+			DB:          pool,
+			Renderer:    renderer,
+			Files:       files,
+			DrainToken:  drainToken,
+			WebhookKeys: webhookKeys(log),
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -129,4 +131,20 @@ func pdfConfig(log *slog.Logger) (*invoicepdf.Renderer, *objstore.Store, string)
 		log.Warn("JADE_DRAIN_TOKEN is not set; /internal/queue/drain answers 401")
 	}
 	return renderer, files, token
+}
+
+// webhookKeys reads the keys that encrypt webhook secrets (ADR 0022, V2 and
+// V4). Without a valid value webhooks are off and the rest of the API works.
+func webhookKeys(log *slog.Logger) *webhook.Keyring {
+	v := os.Getenv("JADE_WEBHOOK_KEYS")
+	if v == "" {
+		log.Warn("JADE_WEBHOOK_KEYS is not set; webhook endpoints cannot be created and deliveries wait")
+		return nil
+	}
+	keys, err := webhook.ParseKeyring(v)
+	if err != nil {
+		log.Error("JADE_WEBHOOK_KEYS is not valid; webhook endpoints cannot be created and deliveries wait", "error", err)
+		return nil
+	}
+	return keys
 }

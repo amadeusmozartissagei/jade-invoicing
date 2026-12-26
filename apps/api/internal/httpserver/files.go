@@ -104,7 +104,7 @@ func drainHandler(cfg Config) http.Handler {
 	// A queue whose handler cannot work is not read at all, so its messages
 	// wait without using up attempts (ADR 0017, D10).
 	var queues []worker.Queue
-	// The XML comes first: it is the invoice, and it takes milliseconds.
+	// The queues are drained at the same time, so their order means nothing.
 	if cfg.Files != nil {
 		queues = append(queues, worker.Queue{
 			Name: worker.XRechnungQueue, Handle: worker.WriteXRechnung(pool, log, cfg.Files),
@@ -116,6 +116,9 @@ func drainHandler(cfg Config) http.Handler {
 			Name: worker.RenderQueue, Handle: worker.RenderPDF(pool, log, cfg.Renderer, cfg.Files),
 			GivenUp: worker.FileGivenUp(pool, worker.KindPDF), MaxAttempts: fileAttempts, Visibility: drainVisibility,
 		})
+	}
+	if cfg.WebhookKeys != nil {
+		queues = append(queues, deliveryQueue(cfg))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		id := RequestID(req.Context())
