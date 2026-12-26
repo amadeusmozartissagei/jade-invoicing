@@ -26,6 +26,17 @@ func (q *Queries) ClaimDelivery(ctx context.Context, arg ClaimDeliveryParams) er
 	return err
 }
 
+const countWebhookEndpoints = `-- name: CountWebhookEndpoints :one
+select count(*) from app.webhook_endpoints
+`
+
+func (q *Queries) CountWebhookEndpoints(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countWebhookEndpoints)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const disableWebhookEndpoint = `-- name: DisableWebhookEndpoint :execrows
 update app.webhook_endpoints set enabled = false, disabled_reason = $1::text
 where id = $2 and url = $3 and enabled

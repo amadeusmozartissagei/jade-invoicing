@@ -116,6 +116,7 @@ Option B in all four.
 - The tenant has to tell others that got the data from it (Art. 19 GDPR). The platform sends no personal data by webhook, so it has nobody to tell.
 - A whole tenant cannot be erased or exported at the end of its contract (Art. 28(3)(g) GDPR). The operator would do it by hand.
 - Links in an export stop working after 5 minutes, so a client downloads the files at once.
+- The demo (ADR 0023) finds its runs by its customers, `demo-*`. No visitor can erase one: the page's server calls fixed paths and holds the keys. An operator who erases one with the demo's key frees the day's runs of that customer, and older runs answer "not found". `apps/demo/scripts/seed.ts` then creates it again.
 
 ## Follow-ups
 

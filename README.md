@@ -4,12 +4,26 @@ An API that issues invoices which follow Japanese and German law. The name is **
 
 [![CI](https://github.com/amadeusmozartissagei/jade-invoicing/actions/workflows/ci.yml/badge.svg)](https://github.com/amadeusmozartissagei/jade-invoicing/actions/workflows/ci.yml)
 
+**[Try the live demo][demo].** Choose one of four invoices and follow it from draft to PDF, XML, and signed webhook. No account needed.
+
+[![The demo after a run: the PDF of a German credit note, and a journal with each API request](docs/images/demo.png)][demo]
+
 A company calls the API to manage its customers and issue invoices to them. The API owns the parts that are easy to get wrong:
 
 - **Tax.** German VAT and Japanese consumption tax, exact decimals, rounded once per rate and invoice.
 - **Numbers.** Gapless per number series, also when many invoices are issued at once.
 - **Immutability.** An issued invoice cannot change. Corrections are new documents that point to the original.
 - **Files.** Every issued document becomes an archival PDF/A-3b. German ones also become an XRechnung.
+
+## 日本語の概要
+
+jade-invoicing は、日本とドイツの税制に沿って請求書を発行する API です。日本の適格請求書と、ドイツの電子請求書（XRechnung、ZUGFeRD）に対応しています。
+
+- **デモで確認できること：** 4件の請求書から1つを選び、下書きの作成から、発行、PDF・XML の保存、署名付き Webhook の受信までを、稼働中の API で順に確認できます。登録は不要です。[デモ][demo]の右上にある「日本語」から、日本語のページに切り替えられます。
+- **重視した点：** 税率ごとに1回の端数処理、欠番のない請求書番号、発行後の変更を拒否するデータベース、利用企業ごとのデータの分離です。税務上のルールには、国税庁などの一次資料を出典として示しています。
+- **作り方：** Go、PostgreSQL（Supabase）、TypeScript（Next.js）を使い、すべて無料プランで動かしています。コードは、Hamza Pratama の指示のもとで AI コーディングエージェントが書きました。判断の経緯と確認の方法は、[記録（英語）](docs/ai-workflow.md)にまとめています。
+
+会社名・人名・番号はすべて架空のものです。法律や税務の助言ではありません。
 
 ## Status
 
@@ -26,7 +40,7 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | Payments | Works. `invoice.paid` is sent once, when the payments reach the amount due |
 | Erasure and export | Works. Erasing a customer keeps only what tax law asks for, and the database refuses to delete an issued document before its retention period is over |
 | Number series and API keys | Works. Two series can never give the same number, and a tenant cannot revoke its last key |
-| Live demo | Planned |
+| Live demo | Works. One guided page in English and Japanese, on the public API. Limited to 12 runs a day for each country, because issued invoices stay for years |
 
 The [OpenAPI contract](openapi/openapi.yaml) describes 32 operations. All of them work.
 
@@ -50,6 +64,7 @@ Some decisions worth reading:
 - A person can ask for erasure while tax law asks for their invoices. The API removes what no law keeps, marks the rest as restricted, and leaves the end of the retention period to the client ([ADR 0026](docs/adr/0026-erasure-and-export.md)).
 - A webhook goes to a URL the client chose. The address is checked at the moment of the connection, so a host name cannot lead into a private network ([ADR 0022](docs/adr/0022-webhook-delivery-worker.md)).
 - The tax engine is a pure function, tested against an independent implementation ([ADR 0015](docs/adr/0015-invoice-drafts-and-tax-engine.md)).
+- The demo counts its daily runs without a counter: each run uses up one of the day's idempotency keys ([ADR 0023](docs/adr/0023-public-demo.md)).
 - Everything runs on free tiers, which shaped the background jobs ([ADR 0003](docs/adr/0003-background-jobs-on-free-tier.md)).
 
 All decisions are in [`docs/adr`](docs/adr). Every legal rule in the code has a source in [`docs/domain`](docs/domain).
@@ -66,7 +81,7 @@ export TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:44322/postgres
 go test ./...
 ```
 
-More commands are in [`apps/api/README.md`](apps/api/README.md).
+More commands are in [`apps/api/README.md`](apps/api/README.md). The demo page has [its own](apps/demo/README.md); it runs against the real API on one machine.
 
 ## Built with an AI coding agent
 
@@ -75,3 +90,5 @@ Hamza Pratama decides and reviews; an AI coding agent writes most of the code. [
 ## License
 
 [MIT](LICENSE). All data in this repository is synthetic. This is a portfolio project, not legal or tax advice.
+
+[demo]: https://jade-invoicing.vercel.app

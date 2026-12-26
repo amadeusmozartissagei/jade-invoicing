@@ -64,17 +64,23 @@ func fromEnv() (objstore.Config, bool) {
 	return cfg, cfg.Endpoint != "" && cfg.AccessKeyID != "" && cfg.SecretAccessKey != ""
 }
 
-// inMemory serves PUT, GET, and DELETE of whole objects by path, and the list
+func inMemory(t *testing.T) string {
+	srv := httptest.NewServer(Memory())
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// Memory serves PUT, GET, and DELETE of whole objects by path, and the list
 // of the objects below a prefix, as far as objstore asks. It does not check
 // signatures, so it proves nothing about access.
-func inMemory(t *testing.T) string {
+func Memory() http.Handler {
 	type object struct {
 		contentType string
 		body        []byte
 	}
 	var mu sync.Mutex
 	objects := map[string]object{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Method {
@@ -114,7 +120,5 @@ func inMemory(t *testing.T) string {
 		default:
 			http.Error(w, r.Method, http.StatusNotImplemented)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
+	})
 }

@@ -89,7 +89,11 @@ func (h *handlers) VoidInvoice(ctx context.Context, req api.VoidInvoiceRequestOb
 		return nil, fmt.Errorf("read lines: %w", err)
 	}
 	src := draftFromRow(orig, lines)
-	note := "Voids invoice " + *orig.Number + ": " + req.Body.Reason
+	// The PDF prints it, so it is in the language of the document.
+	note := "Storno der Rechnung " + *orig.Number + ": " + req.Body.Reason
+	if orig.Jurisdiction == "JP" {
+		note = "請求書番号" + *orig.Number + "の取消し：" + req.Body.Reason
+	}
 	cn, err := q.CreateInvoice(ctx, store.CreateInvoiceParams{
 		DocumentType:       "credit_note",
 		CustomerID:         orig.CustomerID,
