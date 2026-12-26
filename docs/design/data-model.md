@@ -18,7 +18,7 @@ Each has a recommendation. The owner accepted the recommendation for all ten on 
 | D4 | What "void" means | Voiding an issued invoice issues a full credit note and marks the original `voided`, in one transaction | A status flag only. Not recommended: the buyer and the tax records would see no document, while both countries correct issued invoices with a new document that refers to the original ([domain rule 1](../domain/README.md#rules-that-shape-the-design-most)) |
 | D5 | How issued invoices keep the seller's and buyer's details | Copied at issue into `invoice_parties`, with one column per EN 16931 field | A `jsonb` snapshot (flexible, but the database cannot check required fields) |
 | D6 | When the invoice number is assigned | At issue, from a counter row locked in the issue transaction (gapless, concurrency-safe) | A Postgres `sequence` (leaves gaps on rollback and is not per tenant) |
-| D7 | Phase 1 scope cuts | See [Not in phase 1](#not-in-phase-1). Main ones: no allowances or charges, only standard-rated VAT, net prices only, one jurisdiction per tenant | Wider scope now |
+| D7 | Phase 1 scope cuts | See [Not in phase 1](#not-in-phase-1). Main ones: no allowances or charges, only standard-rated VAT (ADR 0024 added reverse charge and small businesses), net prices only, one jurisdiction per tenant | Wider scope now |
 | D8 | How webhook signing secrets are stored | Encrypted in Go with AES-256-GCM, key from the environment, key ID stored for rotation | Supabase Vault, or plaintext until phase 4 |
 | D9 | How payments are recorded | A separate insert-only `payments` table; "paid" is derived, so the invoice row never changes for it | A `paid_at` column on the invoice (would need another exception to immutability) |
 | D10 | How errors in an issued invoice are corrected | Offer corrected invoices in phase 1 for both countries. Issuing a `corrected_invoice`, which restates all items and refers to the original, moves the original from `issued` to `corrected` in the same transaction | Defer corrected invoices (then Japan has no compliant way to fix an error), or offer them for Japan only |
@@ -112,6 +112,7 @@ One row per tenant (`tenant_id` is the PK): the seller details printed on invoic
 | `jp_registration_number` | | `T` + 13 digits (check `^T[0-9]{13}$`); required at issue for JP |
 | `contact_name`, `contact_phone`, `contact_email` | BT-41, BT-42, BT-43 | *PII*. Required for XRechnung [BR-DE-2, BR-DE-5 to BR-DE-7]. The email is also BT-34 |
 | `iban`, `bic`, `account_name` | BT-84, BT-86, BT-85 | Payment instructions, required for XRechnung [BR-DE-1] |
+| `small_business_from`, `small_business_until` | | DE: first and last day as a small business (§ 19 UStG), both inclusive. An end needs a start. Looked up by supply date (ADR 0024, T6) |
 
 ### `api_keys` (S, I, U: `revoked_at` and `last_used_at` only)
 
@@ -162,7 +163,7 @@ Each tenant gets a `default` series (empty prefix, padding 1) from a trigger whe
 | `jurisdiction`, `tax_category`, `rate` | e.g. `DE`, `S`, `19.00` |
 | `valid_from`, `valid_to` | date; `valid_to` null while current |
 
-Seeded with DE 19 and 7 [UStG-12], JP 10 and 8 [NTA-EN], and JP 1 from 2027-04-01 to 2029-03-31 [NTA-FOOD-QA]. A line's rate must be valid on the supply date, so a rate change becomes new rows, not new code. A Japanese document with a supply period may use a rate that is valid on any day of it (ADR 0024). `valid_from` is the earliest supply date the platform accepts, not the date the law introduced the rate: 2023-10-01 for JP (the start of the Qualified Invoice System) and 2025-01-01 for DE (the start of the E-Rechnung transition).
+Seeded with DE 19 and 7 [UStG-12], JP 10 and 8 [NTA-EN], and JP 1 from 2027-04-01 to 2029-03-31 [NTA-FOOD-QA]. DE also has `AE` 0 (reverse charge) and `E` 0 (small businesses) [UStG-13b], [UStG-19]. A check allows a rate above 0 in category `S` and only there, here and in the two tables that use it: no VAT is a category, never a missing rate (ADR 0024, T4). A line's rate must be valid on the supply date, so a rate change becomes new rows, not new code. A Japanese document with a supply period may use a rate that is valid on any day of it (ADR 0024). `valid_from` is the earliest supply date the platform accepts, not the date the law introduced the rate: 2023-10-01 for JP (the start of the Qualified Invoice System) and 2025-01-01 for DE (the start of the E-Rechnung transition).
 
 ### `invoices` (S, I, U, D: drafts only)
 
@@ -220,7 +221,7 @@ The totals are kept up to date on every draft change, so a draft shows its curre
 | `unit_code` | BT-130 | UN/ECE Recommendation 20, default `C62` ("one") |
 | `unit_price` | BT-146 | Net price, `>= 0` |
 | `price_base_quantity` | BT-149 | Default 1, `> 0` |
-| `tax_category` | BT-151 | `S` only in phase 1 (D7) |
+| `tax_category` | BT-151 | `S`, `AE` (reverse charge), or `E` (small business); only `S` in Japan. Which one is allowed when: ADR 0024 |
 | `tax_rate` | BT-152 | |
 | `line_net_amount` | BT-131 | Calculated (see [Tax calculation](#tax-calculation)) |
 | `period_start`, `period_end` | BT-134, BT-135 | Optional line period |
@@ -229,7 +230,7 @@ At most 500 lines per invoice, so a request stays well under Vercel's 4.5 MB bod
 
 ### `invoice_tax_breakdowns` (S, I, U, D: while draft)
 
-One row per VAT category and rate: EN 16931 BG-23, and Japan's per-rate totals and tax.
+One row per VAT category and rate: EN 16931 BG-23, and Japan's per-rate totals and tax. `tax_amount` is 0 outside category `S`. The reason for that (BT-120, BT-121) follows from the category, so it is not stored.
 
 | Column | EN 16931 |
 |---|---|
@@ -440,12 +441,12 @@ When the SQL is written, each of these has a test against a real Postgres (the l
 Listed so the schema does not block them:
 
 - Allowances and charges at line and document level (BG-20, BG-21, BG-27, BG-28). The total columns exist and stay 0.
-- VAT categories other than `S` (zero-rated, exempt, reverse charge), which need exemption reasons (BT-120, BT-121).
+- VAT categories for supplies to other countries (`K`, `G`) and for other exemptions.
 - Negative quantities or prices.
 - Gross (tax-inclusive) prices, in either country.
 - Japan's simplified qualified invoice; corrections that state only the changed items (the NTA's second method); correcting a credit note; correcting an invoice that already has payments or credit notes.
 - Advance, partial, and final invoices.
-- Small businesses (Kleinunternehmer) and the German €800,000 turnover setting.
+- The German €800,000 turnover setting.
 - More than one jurisdiction or currency per tenant.
 - An event feed for polling. Clients poll each invoice's status in phase 1. A feed with a cursor needs care, because a row with a lower ID can commit after a higher one has been read.
 - Dashboard users and roles (phase 3), quotas (phase 3), field-level encryption and erasure (phase 4).

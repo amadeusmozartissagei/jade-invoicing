@@ -18,6 +18,7 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | Area | State |
 |---|---|
 | Customers, drafts, tax calculation, issue, void, correct | Works |
+| Special tax cases | Works. Germany: reverse charge between domestic businesses, and small businesses without VAT. Japan: the 1% food rate from April 2027 |
 | PDF for Germany and Japan | Works. The API shows whether a file is pending, ready, or failed, and a failed one can be made again |
 | XRechnung for Germany | Works. Issuing refuses a domestic B2B invoice that could not become a valid one. CI runs KoSIT's validator on every document type |
 | ZUGFeRD for Germany | Works. Every German PDF carries the invoice as XML; CI runs veraPDF, Mustang, and KoSIT |

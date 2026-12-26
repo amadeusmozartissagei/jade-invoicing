@@ -1,6 +1,6 @@
 # 0020. Write XRechnung in Go from the issued rows, and refuse to issue what cannot become one
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0024](0024-tax-categories.md) exempts small businesses from X4 (T9).
 - **Date:** 2026-12-26
 - **Decided by:** The AI coding agent, under the roadmap Hamza Pratama delegated on 2026-12-26; for his later review.
 

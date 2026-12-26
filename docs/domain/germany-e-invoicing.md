@@ -15,7 +15,7 @@ The Federal Ministry of Finance (BMF) has issued three letters on the E-Rechnung
 ## Who must issue an E-Rechnung
 
 - For supplies **between businesses established in Germany**, the invoice must be an E-Rechnung. Supplies that are tax-exempt under § 4 Nr. 8 to 29 UStG are excluded. [UStG-14]
-- The obligation also covers self-billed invoices (Gutschrift) and reverse-charge invoices (§ 13b UStG) between domestic businesses. [BMF-2025 Rn. 17]
+- The obligation also covers self-billed invoices (Gutschrift) and reverse-charge invoices (§ 13b UStG) between domestic businesses. [BMF-2025 Rn. 17] What those invoices must say is in [germany-invoices-without-vat.md](germany-invoices-without-vat.md), which also covers small businesses.
 - Invoices must be issued within six months of the supply. [UStG-14]
 - B2C invoices are not covered by the obligation.
 

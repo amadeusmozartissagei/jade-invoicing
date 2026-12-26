@@ -170,7 +170,7 @@ One resource for all three document types (D3).
 | `GET /v1/invoices/{id}` | Read, with lines, tax breakdown, totals, status, and the derived payment state. This is the **status polling** endpoint |
 | `PATCH /v1/invoices/{id}` | Edit a draft (A4, A5) |
 | `DELETE /v1/invoices/{id}` | Delete a draft |
-| `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing. In Germany that includes what an XRechnung needs, when the customer is a business established there (ADR 0020) |
+| `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing. In Germany that includes what an XRechnung needs, when the customer is a business established there and the seller is no small business (ADR 0020), and reverse charge is refused unless both sides are established there (ADR 0024) |
 | `POST /v1/invoices/{id}/void` | Void an issued invoice or corrected invoice (D4). Body: `reason`. Returns the voided original and the full credit note issued with it |
 | `GET /v1/invoices/{id}/files` | Files with signed download URLs, and the status of each file (A8) |
 | `POST /v1/invoices/{id}/payments` | Record a payment (D9) |
@@ -187,7 +187,7 @@ Correcting an invoice (D10) is a `POST /v1/invoices` with `document_type: correc
 The kinds in use (ADR 0020):
 
 - `pdf`: every document. A German one also carries the invoice as XML, which makes it a ZUGFeRD file.
-- `xrechnung`: the XRechnung 3.0 file of a German document. A document for a customer that needs no E-Rechnung has it only when its data is complete, and `statuses` shows whether it has.
+- `xrechnung`: the XRechnung 3.0 file of a German document. A document that need not be an E-Rechnung (the customer is no domestic business, or the seller is a small business) has it only when its data is complete, and `statuses` shows whether it has.
 
 `generator_checked_with` lists the validators, with their versions, that the software which made the file passes in CI. They did not check this file.
 

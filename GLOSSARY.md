@@ -86,6 +86,18 @@ _Avoid_: Refund date, credit date
 The date a document was issued, in the tenant's time zone.
 _Avoid_: Invoice date, created date
 
+**Tax category**:
+Why a line has VAT or has none: standard (S), reverse charge (AE), or exempt (E). Only standard lines have a rate above zero.
+_Avoid_: Tax type, tax code, zero rate (when AE or E is meant)
+
+**Reverse charge**:
+A supply between businesses for which the buyer owes the VAT, not the seller; in German Steuerschuldnerschaft des Leistungsempfängers.
+_Avoid_: Tax-free, exempt, zero-rated
+
+**Small business**:
+A German seller with a turnover low enough that its supplies are exempt from VAT, Kleinunternehmer; the seller declares from when until when it is one.
+_Avoid_: Freelancer, SME, micro business
+
 **Tax breakdown**:
 A document's net total and tax for one tax category and rate; tax is computed once per breakdown, never per line.
 _Avoid_: Tax summary, VAT lines

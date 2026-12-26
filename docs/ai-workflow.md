@@ -378,3 +378,19 @@ Built by an agent in its own worktree with a written brief, while another agent 
 - **Mutation check.** 83 mutations. Two showed tests that were too weak. While preparing the list, the agent also found five rules without a test, which it added, and one check that could not change anything, which it removed.
 - **Not strictly test-first.** The tests of the endpoint operations came before the code. The packages for sending and for the drain were written together with their tests.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-26: Slice 6, tax categories (ADR 0024)
+
+Built by an agent in its own worktree with a written brief, after slice 4 had been merged. The brief named the three cases and their order; the agent wrote 19 acceptance criteria and made the decisions Hamza had delegated.
+
+- **Sources changed the design three times.**
+  - The Japanese Q&A shows a monthly invoice that crosses the change of rates. The old check looked at the last day only and would have refused it in April 2029.
+  - A supply keeps the rules of its own day when a small business loses its status. A yes/no field, the obvious design, would have been wrong every January.
+  - The rule that an exempt supply is refunded without VAT is why credit notes copy the categories of the credited invoice.
+- **A source that was hard to get.** The ministry's page with the letter on small businesses answered with an error. The agent read a copy hosted elsewhere and wrote down where, with its hash.
+- **Something was refused on purpose.** Reverse charge with a foreign customer exists in the law, but the platform cannot tell it from another case with other rules. The ADR says so instead of leaving it open.
+- **Test-first, with an exception.** The tests for small businesses failed before the code existed. Those for reverse charge were written before the code but never run against its absence, so only the mutation check shows that they work.
+- **Mutation check.** 72 faults, 8 of them database checks removed one at a time. Two were only caught after a test was added.
+- **A result that proved nothing.** The first round "caught" every fault, because one test deletes a rate that all runs share, and three runs at the same time broke each other. The round was thrown away.
+- **Interrupted twice** by a full context and by a usage limit. The work continued from the commits and a summary.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.
