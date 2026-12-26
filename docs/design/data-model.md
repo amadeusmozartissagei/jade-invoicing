@@ -303,7 +303,7 @@ The record of what happened, and the transactional outbox for webhooks.
 |---|---|
 | `url` | `https://` only (check) |
 | `secret_ciphertext`, `secret_key_id` | D8 |
-| `previous_secret_ciphertext`, `previous_secret_key_id`, `previous_secret_expires_at` | Null except for 24 hours after a rotation, while deliveries carry both signatures (ADR 0009, W4) |
+| `previous_secret_ciphertext`, `previous_secret_key_id`, `previous_secret_expires_at` | Set by a rotation; used until `previous_secret_expires_at`, 24 hours later, while deliveries carry both signatures (ADR 0009, W4). The next rotation overwrites them |
 | `event_types` | text[]; empty means all |
 | `enabled` | bool |
 | `disabled_reason` | text null, e.g. set when a receiver answers `410 Gone` |
@@ -314,14 +314,14 @@ The record of what happened, and the transactional outbox for webhooks.
 |---|---|
 | `event_id`, `endpoint_id` | `unique (event_id, endpoint_id)`: one delivery per endpoint, however often the fan-out runs |
 | `status` | `pending`, `succeeded`, `dead` |
-| `attempt_count`, `next_attempt_at`, `last_attempt_at`, `last_response_status`, `last_error`, `succeeded_at` | |
+| `attempt_count`, `next_attempt_at`, `last_attempt_at`, `last_response_status`, `last_error`, `succeeded_at` | While a request runs, `next_attempt_at` is 30 s ahead, which keeps a second message from sending the same attempt (ADR 0022, V6) |
 
 ### `webhook_attempts` (S, I)
 
 | Column | Notes |
 |---|---|
-| `delivery_id`, `attempt_no` | `unique (delivery_id, attempt_no)` |
-| `started_at`, `duration_ms`, `response_status`, `error` | `error` is truncated and never holds the request body |
+| `delivery_id`, `attempt_no` | `unique (delivery_id, attempt_no)`. The numbers go on after a redelivery, which sets the delivery's `attempt_count` back to 0 |
+| `started_at`, `duration_ms`, `response_status`, `error` | `error` is one of a few fixed texts and holds nothing of the request, the URL, or the response |
 
 The signature scheme, retry schedule, and payload format are in [api.md](api.md#webhooks) (ADR 0009).
 
@@ -337,7 +337,7 @@ The signature scheme, retry schedule, and payload format are in [api.md](api.md#
 | `request_id` | Links to the API logs |
 | `details` | jsonb. **No personal data**, so an erasure never has to edit the audit log |
 
-Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, webhook endpoint changes, a failed file queued again (`invoice_file.requeue`, ADR 0019). Reads are not audited in phase 1.
+Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, webhook endpoint changes (`webhook_endpoint.disable` by the system after a `410`), a redelivery, a failed file queued again (`invoice_file.requeue`, ADR 0019). Reads are not audited in phase 1.
 
 ## Invoice lifecycle
 
@@ -401,7 +401,7 @@ Implemented in `apps/api/internal/invoicecalc` (ADR 0015). Tests assert exact am
 
 - **Transactional outbox:** the event row, one delivery row per subscribed endpoint, and one `pgmq.send` per delivery are written in the same transaction as the change. `pgmq` lives in the same database, so a committed invoice always has its event and queued deliveries, and a rolled-back one has neither.
 - **Messages carry only IDs** (`delivery_id`, `tenant_id`). The `pgmq` queue tables have no RLS, so they hold nothing a tenant should not see.
-- **Worker** (ADR 0003): read a batch, set the tenant per message, lock the delivery row, send, record the attempt, then archive the message on success or push its visibility timeout out for the next retry. After the last attempt the delivery becomes `dead`.
+- **Worker** (ADR 0022): claim the delivery in one transaction under its tenant, send without a transaction, record the attempt in a second one, then archive the message or push its visibility timeout out for the next retry. After the last attempt the delivery becomes `dead`.
 - **At-least-once:** a crash after sending but before archiving sends again. The receiver deduplicates on the event ID (`webhook-id`); the signature and retry schedule are in [api.md](api.md#webhooks).
 
 ## Retention

@@ -46,7 +46,7 @@ The idempotency middleware does this for every response body with a `secret_reda
 
 ### V5. Queues are drained at the same time, and tenants take turns
 
-- **Each queue has its own workers.** Files: one at a time, as before. Webhooks: 16 at once, because they mostly wait. A slow receiver cannot delay a PDF, and a long render backlog cannot delay a webhook.
+- **Each queue has its own workers.** PDFs and XRechnungen: one at a time each, as before. Webhooks: 16 at once, because they mostly wait. A slow receiver cannot delay a PDF, and a long render backlog cannot delay a webhook.
 - **One end for all.** A drain still ends within 23 s. A queue whose messages may take longer stops starting them earlier: a delivery may take 17 s (15 s for the receiver, 2 s for the database), so none starts after 6 s.
 - **The next message comes from the tenant this drain has served least,** and among those the oldest. `pgmq.read` only knows the oldest, so a tenant with a thousand deliveries to a dead receiver would take all 16 workers for every drain. The statement is `pgmq.read`'s own with another order. It holds for every queue, so one tenant's thousand invoices no longer hold up another's PDF either.
 - **A panic in a handler fails its message.** The handlers left the request's goroutine, so the server's own recovery no longer covers them.
@@ -92,7 +92,7 @@ No proxy from the environment, no redirects, and a new connection for each attem
 
 ### V9. The schedule asks for a drain when any queue has a message
 
-`app.request_queue_drain()` had the names of the queues in its body. Slices 2 and 4 are built at the same time, and each would have replaced the function with its own list; the later one would have silently stopped the other's queue. The function now goes through the queues that `pgmq` lists.
+`app.request_queue_drain()` had the names of the queues in its body, and slice 2 had just replaced it to add one. Slices 2 and 4 were built at the same time, so the later migration could have silently stopped the other slice's queue. The function now goes through the queues that `pgmq` lists.
 
 ### V10. Signatures are checked by someone else's code
 
@@ -119,6 +119,36 @@ Each one has a test that fails without the rule.
 15. Only a `dead` delivery of an enabled endpoint can be redelivered. The schedule starts over, and the attempt log goes on.
 16. An endpoint's deliveries can be listed, filtered by status, and paged.
 17. The server's log has no URL, secret, payload, or response body of a delivery.
+
+## Consequences
+
+**Positive**
+
+- A client can go from "issue an invoice" to a verified event on its own server without polling.
+- Slow work of one kind no longer delays the other. The XRechnung queue of slice 2 got its own worker without a change.
+- A new queue needs no change to the schedule, and a new operation with a one-time secret needs none to the idempotency code.
+
+**Negative, and how we handle it**
+
+- **The migration must be pushed before the code is deployed.** `/readyz` reports it if it is not. It is additive: the version that runs now keeps working.
+- **`JADE_WEBHOOK_KEYS` is one more secret to keep.** If it is lost, each client has to rotate its secret. There is no command yet that encrypts stored secrets with a new key; a rotation by the client does it.
+- **The drain reads `pgmq`'s table with its own statement.** An upgrade of `pgmq` that renames a column would break it. Local runs and CI use the version that production has.
+- **A slow receiver holds a function's memory for 15 s.** Many of them for hours would use a noticeable part of the monthly 360 GB-hours. `410` is the only automatic stop; see the follow-ups.
+- **Deliveries to more than 16 dead receivers at once** can fill a drain. The next drain starts 10 s later and serves tenants in turn, and failed messages wait longer each time.
+- **The body is `jsonb` written as text.** Its key order differs from the one Go wrote, but is the same for each attempt, and the signature covers the bytes that are sent.
+
+**How it was checked**
+
+- **Where the tests are.** 1 to 6, 15, and 16 in `internal/httpserver/webhooks_test.go`; 7 to 13, 15, and 17 in `internal/httpserver/deliver_test.go`; 2, 4, 7 to 9, and 11 also in `internal/webhook`; 13 also in `internal/worker/worker_test.go`; 14 in `internal/httpserver/files_test.go`.
+- **Mutation check.** 83 mutations, each with a run of the same tests on the unchanged code. All fail a test. Two passed at first: a queue with long messages that starts them until the end of the drain, and a response body that is read. Their tests were too weak and were fixed.
+- **The real network, once by hand.** The production sender reached `example.com` (`405`, as expected for a `POST`), and refused an expired certificate and an unknown host with the fixed texts. The automatic tests make no request to the internet.
+
+## Follow-ups
+
+- **Slice 5** needs a limit on endpoints per tenant before strangers can create them. Without one, a tenant could point many endpoints at one victim.
+- **Switching off endpoints that fail for days.** The specification recommends it. Now a dead endpoint costs ten attempts for each event.
+- **A command that encrypts stored secrets with the newest key,** when a key has to go before the clients have rotated.
+- **Active CPU per drain with real deliveries** is still to be measured, as ADR 0003 asks, once there is a receiver to deliver to.
 
 [vercel-limits]: https://vercel.com/docs/functions/limitations
 [vercel-pricing]: https://vercel.com/docs/functions/usage-and-pricing

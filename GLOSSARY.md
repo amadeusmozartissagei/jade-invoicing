@@ -137,5 +137,17 @@ A URL of the tenant's that receives events.
 _Avoid_: Callback URL, hook, subscriber
 
 **Delivery**:
-The sending of one event to one webhook endpoint, retries included.
+The sending of one event to one webhook endpoint, retries included; it ends as succeeded or dead.
 _Avoid_: Notification, send, message
+
+**Attempt**:
+One request of a delivery to the endpoint's URL, with its result.
+_Avoid_: Try, retry (only the second and later ones)
+
+**Redelivery**:
+Starting a dead delivery over, on the tenant's request.
+_Avoid_: Resend, replay (that is a repeated request with an idempotency key)
+
+**Signing secret**:
+The key shared with one webhook endpoint, with which the receiver checks that an event comes from the platform.
+_Avoid_: Webhook key, token, API key
