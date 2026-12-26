@@ -18,12 +18,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,7 +60,7 @@ func run(ctx context.Context, rates string, length time.Duration, documents int,
 	if err != nil {
 		return err
 	}
-	cfg, err := localDatabase(os.Getenv("TEST_DATABASE_URL"))
+	cfg, err := db.LocalConfig(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
 		return err
 	}
@@ -111,27 +109,6 @@ func parseRates(s string) ([]int, error) {
 		out = append(out, n)
 	}
 	return out, nil
-}
-
-// localDatabase is the configuration for url, which must be on this machine.
-func localDatabase(url string) (*pgxpool.Config, error) {
-	if url == "" {
-		return nil, errors.New("TEST_DATABASE_URL is not set; start the local database first")
-	}
-	cfg, err := db.Config(url)
-	if err != nil {
-		return nil, errors.New("TEST_DATABASE_URL is not a valid database URL")
-	}
-	hosts := []string{cfg.ConnConfig.Host}
-	for _, f := range cfg.ConnConfig.Fallbacks {
-		hosts = append(hosts, f.Host)
-	}
-	for _, h := range hosts {
-		if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			return nil, fmt.Errorf("the database is on %q; this test only runs against 127.0.0.1", h)
-		}
-	}
-	return cfg, nil
 }
 
 // client sends requests to the server under test as one tenant.

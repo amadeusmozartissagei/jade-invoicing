@@ -35,7 +35,7 @@ func URL(t *testing.T) string {
 // check what the API's role cannot see.
 func AdminPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	cfg, err := db.Config(URL(t))
+	cfg, err := db.LocalConfig(URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func AdminPool(t *testing.T) *pgxpool.Pool {
 // tests. opts change the pool's configuration, for example to trace queries.
 func APIPool(t *testing.T, opts ...func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	cfg, err := db.Config(URL(t))
+	cfg, err := db.LocalConfig(URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

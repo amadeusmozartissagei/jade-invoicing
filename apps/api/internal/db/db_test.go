@@ -205,3 +205,20 @@ func TestInTenantSnapshot(t *testing.T) {
 		t.Errorf("write in a snapshot: %v, want SQLSTATE 25006", err)
 	}
 }
+
+// ADR 0027, criterion 8: tests, the load test, and the demo server write test
+// data, so none of them may reach production.
+func TestOnlyALocalDatabase(t *testing.T) {
+	for url, ok := range map[string]bool{
+		"postgresql://postgres:postgres@127.0.0.1:44322/postgres":             true,
+		"postgresql://postgres:postgres@localhost:44322/postgres":             true,
+		"postgresql://postgres:x@db.example.com:5432/postgres":                false,
+		"postgresql://postgres:x@10.0.0.1:5432/postgres":                      false,
+		"postgresql://postgres:x@127.0.0.1:5432,db.example.com:5432/postgres": false,
+		"": false,
+	} {
+		if _, err := db.LocalConfig(url); (err == nil) != ok {
+			t.Errorf("LocalConfig(%q): %v, want ok = %v", url, err, ok)
+		}
+	}
+}

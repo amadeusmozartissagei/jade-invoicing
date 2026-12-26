@@ -5,22 +5,6 @@ import (
 	"time"
 )
 
-// The load test must never reach production (ADR 0027).
-func TestOnlyALocalDatabase(t *testing.T) {
-	for url, ok := range map[string]bool{
-		"postgresql://postgres:postgres@127.0.0.1:44322/postgres":             true,
-		"postgresql://postgres:postgres@localhost:44322/postgres":             true,
-		"postgresql://postgres:x@db.example.com:5432/postgres":                false,
-		"postgresql://postgres:x@10.0.0.1:5432/postgres":                      false,
-		"postgresql://postgres:x@127.0.0.1:5432,db.example.com:5432/postgres": false,
-		"": false,
-	} {
-		if _, err := localDatabase(url); (err == nil) != ok {
-			t.Errorf("localDatabase(%q): %v, want ok = %v", url, err, ok)
-		}
-	}
-}
-
 func TestPercentile(t *testing.T) {
 	var hundred []time.Duration
 	for i := 1; i <= 100; i++ {

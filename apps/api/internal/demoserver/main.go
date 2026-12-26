@@ -13,7 +13,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -50,9 +49,9 @@ func main() {
 }
 
 func run(ctx context.Context, addr, demo string) error {
-	cfg, err := db.Config(os.Getenv("TEST_DATABASE_URL"))
+	cfg, err := db.LocalConfig(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil {
-		return errors.New("TEST_DATABASE_URL is not a valid database URL")
+		return err
 	}
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, "set role jade_api")
