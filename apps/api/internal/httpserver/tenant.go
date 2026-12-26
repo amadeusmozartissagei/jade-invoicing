@@ -10,6 +10,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/api"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/problem"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/store"
 )
 
@@ -50,6 +51,22 @@ func (h *handlers) GetSellerProfile(ctx context.Context, _ api.GetSellerProfileR
 // Completeness is checked when an invoice is issued, not here.
 func (h *handlers) PutSellerProfile(ctx context.Context, req api.PutSellerProfileRequestObject) (api.PutSellerProfileResponseObject, error) {
 	in := req.Body
+	from, until := dateValue(in.SmallBusinessFrom), dateValue(in.SmallBusinessUntil)
+	if until != nil {
+		var errs fieldErrors
+		if from == nil {
+			errs.add("/small_business_from", codeRequired, "An end needs a start: the first day on which the seller was a small business.")
+		} else if until.Before(*from) {
+			errs.add("/small_business_until", codeInvalidPeriod, "The time as a small business ends before it starts.")
+		}
+		if len(errs) > 0 {
+			return api.PutSellerProfile422ApplicationProblemPlusJSONResponse{
+				UnprocessableContentApplicationProblemPlusJSONResponse: api.UnprocessableContentApplicationProblemPlusJSONResponse{
+					Body: errs.problem(ctx, problem.ValidationFailed),
+				},
+			}, nil
+		}
+	}
 	p, err := queries(ctx).PutSellerProfile(ctx, store.PutSellerProfileParams{
 		LegalName:            value(in.LegalName),
 		TradingName:          value(in.TradingName),
@@ -69,6 +86,8 @@ func (h *handlers) PutSellerProfile(ctx context.Context, req api.PutSellerProfil
 		Iban:                 value(in.Iban),
 		Bic:                  value(in.Bic),
 		AccountName:          value(in.AccountName),
+		SmallBusinessFrom:    from,
+		SmallBusinessUntil:   until,
 	})
 	if err != nil {
 		// The contract's patterns match the table's checks, so a check
@@ -98,6 +117,8 @@ func sellerProfileBody(p store.AppSellerProfile) api.SellerProfile {
 		Iban:                 orNull(p.Iban),
 		Bic:                  orNull(p.Bic),
 		AccountName:          orNull(p.AccountName),
+		SmallBusinessFrom:    dateOrNull(p.SmallBusinessFrom),
+		SmallBusinessUntil:   dateOrNull(p.SmallBusinessUntil),
 		UpdatedAt:            p.UpdatedAt.UTC(),
 	}
 }

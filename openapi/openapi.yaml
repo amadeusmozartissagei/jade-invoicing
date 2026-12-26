@@ -1308,6 +1308,21 @@ components:
         iban: {type: [string, 'null'], maxLength: 34, description: BT-84}
         bic: {type: [string, 'null'], maxLength: 11, description: BT-86}
         account_name: {type: [string, 'null'], maxLength: 200, description: BT-85}
+        small_business_from:
+          description: |
+            Germany only: the first day on which the seller is a small
+            business (Kleinunternehmer, § 19 UStG); `null` when it is none.
+            Supplies from this day on are exempt, so every line needs
+            `tax_category` `E`. The supply date decides, not the issue date.
+          type: [string, 'null']
+          format: date
+        small_business_until:
+          description: |
+            The last day on which the seller is a small business; `null`
+            while it is one. Keep both dates after the status has ended:
+            supplies made before are still invoiced without VAT.
+          type: [string, 'null']
+          format: date
     SellerProfileInput:
       allOf:
         - {$ref: '#/components/schemas/SellerProfileFields'}
@@ -1490,14 +1505,18 @@ components:
           description: BT-149; greater than 0
         tax_category:
           type: string
-          enum: [S, AE]
+          enum: [S, AE, E]
           default: S
           description: |
             BT-151. `S`: taxed at `tax_rate`, the only category in Japan.
             `AE`: reverse charge (§ 13b UStG), so the buyer owes the VAT;
             `tax_rate` is `0`. Only between two businesses established in
             Germany, and the customer needs a VAT ID or legal registration
-            ID. A credit note uses the categories of the invoice it credits.
+            ID.
+            `E`: exempt because the seller is a small business (§ 19 UStG) on
+            the supply date, as the seller profile says; `tax_rate` is `0`.
+            Then every line is `E`, and at any other time none is.
+            A credit note uses the categories of the invoice it credits.
         tax_rate:
           allOf: [{$ref: '#/components/schemas/TaxRate'}]
           description: BT-152

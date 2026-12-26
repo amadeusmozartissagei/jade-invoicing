@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -264,10 +265,13 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 		}
 		partiesComplete(t, seller, buyer, &errs)
 		parties = []store.AppInvoiceParty{sellerParty(seller), buyerParty(buyer)}
-		needsXRechnung = domesticB2B(seller, buyer)
-		if !needsXRechnung && d.Credits == nil {
+		domestic := domesticB2B(seller, buyer)
+		if !domestic && d.Credits == nil {
 			reverseChargeRefused(d.Lines, &errs)
 		}
+		// A small business may always send another kind of invoice (§ 34a
+		// Satz 4 UStDV), so missing data never stops it.
+		needsXRechnung = domestic && !slices.ContainsFunc(d.Lines, func(l draftLine) bool { return l.TaxCategory == invoicecalc.Exempt })
 	} else if parties, err = q.ListInvoiceParties(ctx, []string{opts.partiesOf.String()}); err != nil {
 		// A void's credit note names the parties of the invoice it cancels,
 		// whatever changed since.
@@ -432,8 +436,8 @@ func partiesComplete(t store.AppTenant, s store.AppSellerProfile, c store.AppCus
 
 // domesticB2B reports whether a document is for a supply between two
 // businesses established in Germany. Then § 14 Abs. 2 UStG demands an
-// E-Rechnung, so it can only be issued if it can become an XRechnung (ADR
-// 0020, X4), and the VAT can be shifted to the buyer (ADR 0024, T5). The
+// E-Rechnung, unless the seller is a small business, so it can only be issued
+// if it can become an XRechnung (ADR 0020, X4), and the VAT can be shifted to the buyer (ADR 0024, T5). The
 // customer's country decides when nobody said where it is established. A
 // missing country counts as Germany: it has to be filled in anyway, and this
 // way the client hears of everything at once.

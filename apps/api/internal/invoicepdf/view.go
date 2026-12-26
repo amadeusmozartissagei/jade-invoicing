@@ -88,7 +88,8 @@ type locale struct {
 // untaxedCategory is how a page names a VAT category without VAT.
 type untaxedCategory struct {
 	line string // in place of the rate, on the line
-	row  string // in place of the rate, in the table of taxes and the note
+	row  string // in place of the rate, in the table of taxes
+	note string // before the reason, in the note
 }
 
 // Titles follow from the document type alone (ADR 0017, P4). "Gutschrift"
@@ -120,7 +121,10 @@ var locales = map[string]locale{
 			"C62": "Stk.", "H87": "Stk.", "HUR": "Std.", "DAY": "Tag(e)", "MON": "Monat(e)",
 			"KGM": "kg", "MTR": "m", "LTR": "l", "MIN": "Min.",
 		},
-		untaxed: map[string]untaxedCategory{"AE": {line: "§ 13b", row: "§ 13b UStG"}},
+		untaxed: map[string]untaxedCategory{
+			"AE": {line: "§ 13b", row: "§ 13b UStG", note: "§ 13b UStG: "},
+			"E":  {line: "steuerfrei", row: "steuerfrei"},
+		},
 	},
 	"JP": {
 		lang: "ja",
@@ -299,7 +303,7 @@ func buildView(in Input) (view, error) {
 				return view{}, fmt.Errorf("invoicepdf: unknown tax category %q", b.TaxCategory)
 			}
 			v.Taxes = append(v.Taxes, []string{c.row, money(b.TaxableAmount), "–"})
-			v.Notes = append(v.Notes, c.row+": "+b.ExemptionReason)
+			v.Notes = append(v.Notes, c.note+b.ExemptionReason)
 			continue
 		}
 		label := l.rate(b.TaxRate)
@@ -309,7 +313,7 @@ func buildView(in Input) (view, error) {
 		v.Taxes = append(v.Taxes, []string{label, money(b.TaxableAmount), money(b.TaxAmount)})
 	}
 	// Without any VAT there is no tax to break down, and the invoice must not
-	// state one (§ 14a Abs. 5 UStG): one sum and the note say it all.
+	// state one (§ 14a Abs. 5 UStG, § 34a UStDV): one sum and the note say it all.
 	withTax := slices.ContainsFunc(in.Breakdown, func(b TaxSubtotal) bool { return taxed(b.TaxCategory) })
 	if !withTax {
 		v.Taxes = [][]string{}

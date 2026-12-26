@@ -74,7 +74,7 @@ func Check(p Profile, doc Document) []Defect {
 
 	need("BT-27", s.Name)
 	if text(s.VATID) == nil && text(s.TaxNumber) == nil {
-		add("BT-31", true) // BR-S-02, BR-AE-02
+		add("BT-31", true) // BR-S-02, BR-AE-02, BR-E-02
 	}
 	vatID("BT-31", s.VATID)
 	if xr {

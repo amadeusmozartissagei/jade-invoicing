@@ -440,6 +440,21 @@ func TestReverseChargePage(t *testing.T) {
 	assertLacks(t, got, "0,00 EUR 0,00", " 0 %", "7 %")
 }
 
+// ADR 0024, criterion 18: a small business states one sum and why it has no
+// VAT (§ 34a Satz 1 Nr. 5 UStDV).
+func TestSmallBusinessPage(t *testing.T) {
+	const reason = "Steuerbefreiung für Kleinunternehmer (§ 19 UStG)"
+	in := germanInvoice()
+	for i := range in.Lines {
+		in.Lines[i].TaxCategory, in.Lines[i].TaxRate = "E", decimal.Zero
+	}
+	in.Breakdown = []invoicepdf.TaxSubtotal{{TaxCategory: "E", TaxableAmount: d("231.50"), ExemptionReason: reason}}
+	in.TaxTotal, in.TaxInclusiveTotal, in.AmountDue = decimal.Zero, d("231.50"), d("231.50")
+	got := rows(t, renderer(t), in)
+	assertContains(t, got, "100,00 steuerfrei 200,00", "10,50 steuerfrei 31,50", "Gesamtbetrag 231,50 EUR", reason)
+	assertLacks(t, got, "%", "USt-Satz", "Umsatzsteuer", "Summe netto", "0,00 EUR", "steuerfrei:")
+}
+
 // A category the page has no words for is an error, not a page that looks
 // like an ordinary invoice.
 func TestUnknownCategoryIsRefused(t *testing.T) {
