@@ -11,8 +11,16 @@ import (
 
 func d(s string) decimal.Decimal { return decimal.RequireFromString(s) }
 
+// line is a taxed line, or one under reverse charge when the rate is 0.
 func line(qty, price, rate string) Line {
-	return Line{Quantity: d(qty), UnitPrice: d(price), PriceBaseQuantity: d("1"), TaxCategory: "S", TaxRate: d(rate)}
+	return Line{Quantity: d(qty), UnitPrice: d(price), PriceBaseQuantity: d("1"), TaxCategory: categoryOf(rate), TaxRate: d(rate)}
+}
+
+func categoryOf(rate string) string {
+	if rate == "0" {
+		return ReverseCharge
+	}
+	return Standard
 }
 
 var (
@@ -85,6 +93,37 @@ func TestTaxIsRoundedOncePerRateNotPerLine(t *testing.T) {
 	// per line (33.3 → 34) would be ¥102 [NTA-QA-57].
 	res = mustCalc(t, []Line{line("1", "333", "10"), line("1", "333", "10"), line("1", "333", "10")}, jp(Up))
 	wantEqual(t, "tax", res.TaxTotal, "100")
+}
+
+// ADR 0024, criterion 7: a category without VAT has a breakdown of its own
+// with no tax, and the taxed lines are computed as if it were not there.
+func TestReverseChargeNextToTaxedLines(t *testing.T) {
+	untaxed := line("2", "100.00", "0")
+	res := mustCalc(t, []Line{untaxed, line("1", "50.00", "19"), untaxed}, de)
+	if len(res.Breakdowns) != 2 {
+		t.Fatalf("breakdowns = %+v", res.Breakdowns)
+	}
+	ae, s := res.Breakdowns[0], res.Breakdowns[1]
+	if ae.TaxCategory != "AE" || s.TaxCategory != "S" {
+		t.Errorf("categories = %s, %s", ae.TaxCategory, s.TaxCategory)
+	}
+	wantEqual(t, "AE rate", ae.TaxRate, "0")
+	wantEqual(t, "AE taxable", ae.TaxableAmount, "400.00")
+	wantEqual(t, "AE tax", ae.TaxAmount, "0")
+	wantEqual(t, "S taxable", s.TaxableAmount, "50.00")
+	wantEqual(t, "tax total", res.TaxTotal, "9.50")
+	wantEqual(t, "tax inclusive", res.TaxInclusiveTotal, "459.50")
+}
+
+// Criterion 6: 0% is only a rate where the category says there is no VAT.
+func TestCategoryAndRateMustMatch(t *testing.T) {
+	for _, tc := range []struct{ category, rate string }{{"S", "0"}, {"AE", "19"}, {"AE", "-7"}, {"E", "7"}} {
+		l := line("1", "100", tc.rate)
+		l.TaxCategory = tc.category
+		if _, err := Calculate([]Line{l}, de); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%s at %s%%: err = %v, want ErrInvalidInput", tc.category, tc.rate, err)
+		}
+	}
 }
 
 func TestJapaneseRoundingModes(t *testing.T) {
@@ -194,7 +233,7 @@ func TestInvalidInput(t *testing.T) {
 		"zero quantity":    {[]Line{line("0", "1", "19")}, de},
 		"negative price":   {[]Line{line("1", "-1", "19")}, de},
 		"negative rate":    {[]Line{line("1", "1", "-7")}, de},
-		"zero base":        {[]Line{{Quantity: d("1"), UnitPrice: d("1"), PriceBaseQuantity: d("0"), TaxRate: d("7")}}, de},
+		"zero base":        {[]Line{{Quantity: d("1"), UnitPrice: d("1"), PriceBaseQuantity: d("0"), TaxCategory: "S", TaxRate: d("7")}}, de},
 		"unknown rounding": {[]Line{line("1", "1", "19")}, Params{MinorUnits: 2, Rounding: "banker"}},
 		"negative prepaid": {nil, Params{MinorUnits: 2, Rounding: HalfAwayFromZero, Prepaid: d("-1")}},
 	} {
@@ -245,12 +284,13 @@ func TestAgainstOracle(t *testing.T) {
 		p := Params{MinorUnits: minor, Rounding: modes[rng.IntN(len(modes))]}
 		var lines []Line
 		for range rng.IntN(8) {
+			rate := rates[rng.IntN(len(rates))]
 			lines = append(lines, Line{
 				Quantity:          decimal.New(rng.Int64N(100000)+1, -int32(rng.IntN(4))),
 				UnitPrice:         decimal.New(rng.Int64N(10000000), -int32(rng.IntN(7))),
 				PriceBaseQuantity: decimal.New(rng.Int64N(1000)+1, -int32(rng.IntN(3))),
-				TaxCategory:       "S",
-				TaxRate:           d(rates[rng.IntN(len(rates))]),
+				TaxCategory:       categoryOf(rate),
+				TaxRate:           d(rate),
 			})
 		}
 		res := mustCalc(t, lines, p)

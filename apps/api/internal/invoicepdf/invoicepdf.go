@@ -92,17 +92,23 @@ type Line struct {
 	UnitPrice   decimal.Decimal
 	// PriceBaseQuantity is how many units UnitPrice is for; zero means 1.
 	PriceBaseQuantity decimal.Decimal
-	TaxRate           decimal.Decimal
-	NetAmount         decimal.Decimal
-	PeriodStart       *time.Time
-	PeriodEnd         *time.Time
+	// TaxCategory is a VAT category code; empty means "S", with VAT.
+	TaxCategory string
+	TaxRate     decimal.Decimal
+	NetAmount   decimal.Decimal
+	PeriodStart *time.Time
+	PeriodEnd   *time.Time
 }
 
-// TaxSubtotal is the taxable amount and tax of one rate.
+// TaxSubtotal is the taxable amount and tax of one category and rate.
 type TaxSubtotal struct {
+	TaxCategory   string // as in Line
 	TaxRate       decimal.Decimal
 	TaxableAmount decimal.Decimal
 	TaxAmount     decimal.Decimal
+	// ExemptionReason is why a category other than "S" has no VAT, in the
+	// words that the invoice has to state.
+	ExemptionReason string
 }
 
 // Reference names the preceding invoice.

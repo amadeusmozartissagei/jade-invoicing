@@ -29,8 +29,8 @@ verapdf() {
 	"$java" -jar "$BIN/verapdf/bin/cli-1.30.4.jar" --flavour 3b --format text \
 		"$SAMPLES"/*.pdf "$SAMPLES"/zugferd/*.pdf "$SAMPLES/invalid/no-extension-schema.pdf" >"$OUT/verapdf" 2>&1 || true
 	want=$(ls "$SAMPLES"/*.pdf "$SAMPLES"/zugferd/*.pdf | wc -l)
-	# Seven plain samples and four ZUGFeRD files: fewer means a test did not write.
-	[ "$want" -ge 11 ] || fail "only $want sample PDFs"
+	# Seven plain samples and six ZUGFeRD files: fewer means a test did not write.
+	[ "$want" -ge 13 ] || fail "only $want sample PDFs"
 	[ "$(grep -c '^PASS' "$OUT/verapdf")" -eq "$want" ] || fail "veraPDF did not accept all $want PDFs" "$OUT/verapdf"
 	grep -q '^FAIL .*no-extension-schema.pdf' "$OUT/verapdf" || fail "veraPDF accepted no-extension-schema.pdf" "$OUT/verapdf"
 	echo "veraPDF: $want accepted, no-extension-schema.pdf rejected"

@@ -103,6 +103,26 @@ func minimal() cii.Document {
 	return doc
 }
 
+// untaxed is invoice with every line in a category without VAT.
+func untaxed(category string) cii.Document {
+	doc := invoice()
+	for i := range doc.Lines {
+		doc.Lines[i].TaxCategory, doc.Lines[i].TaxRate = category, decimal.Zero
+	}
+	doc.Breakdown = []cii.TaxSubtotal{{TaxCategory: category, TaxRate: d("0.00"), TaxableAmount: d("231.52"), TaxAmount: decimal.Zero}}
+	doc.TaxTotal, doc.TaxInclusiveTotal, doc.AmountDue = decimal.Zero, d("231.52"), d("159.79")
+	return doc
+}
+
+// partlyReverseCharge has a line with VAT and one for which the buyer owes it.
+func partlyReverseCharge() cii.Document {
+	doc := invoice()
+	doc.Lines[0].TaxCategory, doc.Lines[0].TaxRate = "AE", decimal.Zero
+	doc.Breakdown[0] = cii.TaxSubtotal{TaxCategory: "AE", TaxRate: decimal.Zero, TaxableAmount: d("200"), TaxAmount: decimal.Zero}
+	doc.TaxTotal, doc.TaxInclusiveTotal, doc.AmountDue = d("2.21"), d("233.73"), d("162")
+	return doc
+}
+
 func creditNote() cii.Document {
 	doc := invoice()
 	doc.Type, doc.Number = cii.CreditNote, "RE-2026-00043"
@@ -359,6 +379,35 @@ func TestAbsentFieldsAreLeftOut(t *testing.T) {
 	}
 }
 
+// ADR 0024, criterion 10: a breakdown without VAT says why, and one with VAT
+// says nothing.
+func TestExemptionReason(t *testing.T) {
+	n := parse(t, write(t, cii.XRechnung, partlyReverseCharge()))
+	const breakdown = settlement + "ram:ApplicableTradeTax"
+	for path, want := range map[string]string{
+		breakdown + "[1]/ram:CategoryCode":                                                             "AE",
+		breakdown + "[1]/ram:ExemptionReason":                                                          "Steuerschuldnerschaft des Leistungsempfängers", // BT-120
+		breakdown + "[1]/ram:ExemptionReasonCode":                                                      "VATEX-EU-AE",                                   // BT-121
+		breakdown + "[1]/ram:RateApplicablePercent":                                                    "0",
+		breakdown + "[1]/ram:CalculatedAmount":                                                         "0.00",
+		breakdown + "[2]/ram:CategoryCode":                                                             "S",
+		breakdown + "[2]/ram:ExemptionReason":                                                          "",
+		breakdown + "[2]/ram:ExemptionReasonCode":                                                      "",
+		line + "[1]/ram:SpecifiedLineTradeSettlement/ram:ApplicableTradeTax/ram:CategoryCode":          "AE",
+		line + "[1]/ram:SpecifiedLineTradeSettlement/ram:ApplicableTradeTax/ram:RateApplicablePercent": "0",
+	} {
+		if got := strings.Join(n.find(path), "|"); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+	if got := cii.ExemptionReason("AE"); got != "Steuerschuldnerschaft des Leistungsempfängers" {
+		t.Errorf("reason for AE = %q", got)
+	}
+	if got := cii.ExemptionReason("S"); got != "" {
+		t.Errorf("reason for S = %q", got)
+	}
+}
+
 // A period with one end keeps the end it has.
 func TestOpenPeriod(t *testing.T) {
 	n := parse(t, write(t, cii.XRechnung, valid()["open-period"]))
@@ -476,9 +525,16 @@ func valid() map[string]cii.Document {
 	foreign.Buyer.CountryCode, foreign.Buyer.VATID = "GR", "EL000000000"
 	openPeriod := minimal() // BR-CO-19 wants a start or an end
 	openPeriod.SupplyPeriodStart = ptr(date("2026-12-01"))
+	// BR-AE-02 wants the buyer's VAT ID or its legal registration.
+	registered := untaxed("AE")
+	registered.Buyer.VATID = ""
+	reverseCredit := untaxed("AE")
+	reverseCredit.Type, reverseCredit.Preceding = cii.CreditNote, creditNote().Preceding
 	return map[string]cii.Document{
-		"open-period": openPeriod,
-		"invoice":     invoice(), "minimal": minimal(), "credit-note": creditNote(), "corrected-invoice": correctedInvoice(),
+		"open-period":    openPeriod,
+		"reverse-charge": untaxed("AE"), "reverse-charge-in-part": partlyReverseCharge(),
+		"reverse-charge-registration-id": registered, "reverse-charge-credit-note": reverseCredit,
+		"invoice": invoice(), "minimal": minimal(), "credit-note": creditNote(), "corrected-invoice": correctedInvoice(),
 		"skonto": skonto, "greek-buyer": foreign,
 	}
 }
@@ -515,7 +571,11 @@ func invalid() map[string]badCase {
 		"buyer-vat-prefix":  {"BR-CO-09", func(x *cii.Document) { x.Buyer.VATID = "de111111111" }, header("BT-48", false)},
 		"buyer-address":     {"PEPPOL-EN16931-R010", func(x *cii.Document) { x.Buyer.ElectronicAddress = "" }, header("BT-49", true)},
 		"buyer-reference":   {"BR-DE-15", func(x *cii.Document) { x.BuyerReference = "" }, header("BT-10", true)},
-		"skonto-syntax":     {"BR-DE-18", func(x *cii.Document) { x.PaymentTerms = "#SKONTO#TAGE=14#PROZENT=2#" }, header("BT-20", false)},
+		"reverse-charge-buyer": {"BR-AE-02", func(x *cii.Document) {
+			*x = partlyReverseCharge()
+			x.Buyer.VATID, x.Buyer.LegalRegistrationID = "", " "
+		}, header("BT-48", true)},
+		"skonto-syntax": {"BR-DE-18", func(x *cii.Document) { x.PaymentTerms = "#SKONTO#TAGE=14#PROZENT=2#" }, header("BT-20", false)},
 		"skonto-not-last": {"BR-DE-18", func(x *cii.Document) {
 			x.PaymentTerms = "#SKONTO#TAGE=14#PROZENT=2.00#\nKonto #12# nutzen"
 		}, header("BT-20", false)},
@@ -581,6 +641,31 @@ func TestCheckPlainProfile(t *testing.T) {
 	}
 }
 
+// brokenTax are files that the platform cannot produce, because the database
+// refuses the rows. They show that the validator looks at these rules, so the
+// accepted samples mean something. Each edits a good file.
+func brokenTax(t *testing.T) map[string][]byte {
+	replace := func(doc cii.Document, old, repl string) []byte {
+		b := write(t, cii.XRechnung, doc)
+		if !bytes.Contains(b, []byte(old)) {
+			t.Fatalf("the file has no %s", old)
+		}
+		return bytes.ReplaceAll(b, []byte(old), []byte(repl))
+	}
+	taxed := partlyReverseCharge() // tax on the reverse-charge part, and totals that include it
+	taxed.Breakdown[0].TaxAmount = d("38")
+	taxed.TaxTotal, taxed.TaxInclusiveTotal, taxed.AmountDue = d("40.21"), d("271.73"), d("200")
+	rate := untaxed("AE")
+	rate.Lines[0].TaxRate = d("19")
+	const reason, code = "<ram:ExemptionReason>Steuerschuldnerschaft des Leistungsempfängers</ram:ExemptionReason>", "<ram:ExemptionReasonCode>VATEX-EU-AE</ram:ExemptionReasonCode>"
+	noReason := replace(untaxed("AE"), reason, "")
+	return map[string][]byte{
+		"BR-AE-05.rate":      write(t, cii.XRechnung, rate),
+		"BR-AE-09.tax":       write(t, cii.XRechnung, taxed),
+		"BR-AE-10.no-reason": bytes.ReplaceAll(noReason, []byte(code), nil),
+	}
+}
+
 // TestWriteXMLSamples writes the files that scripts/validate-xml.sh gives to
 // the KoSIT validator. A file in invalid/ is named after the rule that must
 // reject it.
@@ -606,6 +691,9 @@ func TestWriteXMLSamples(t *testing.T) {
 		doc := invoice()
 		tc.change(&doc)
 		save("invalid/"+tc.rule+"."+name+".xml", write(t, cii.XRechnung, doc))
+	}
+	for name, b := range brokenTax(t) {
+		save("invalid/"+name+".xml", b)
 	}
 	wrong := invoice()
 	wrong.TaxInclusiveTotal = d("999.99")

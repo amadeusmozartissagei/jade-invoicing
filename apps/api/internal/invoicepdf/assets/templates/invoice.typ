@@ -62,15 +62,17 @@
 
 #v(4mm)
 #align(right, block(width: 60%)[
-  #table(
-    columns: (1fr, auto, auto),
-    align: (left, right, right),
-    stroke: (x, y) => if y == 0 { (bottom: 0.6pt) } else { none },
-    inset: (x: 4pt, y: 3pt),
-    table.header(..d.tax_header.map(c => text(weight: "bold", c))),
-    ..d.taxes.map(r => r.map(c => text(c))).flatten(),
-  )
-  #v(2mm)
+  #if d.taxes.len() > 0 {
+    table(
+      columns: (1fr, auto, auto),
+      align: (left, right, right),
+      stroke: (x, y) => if y == 0 { (bottom: 0.6pt) } else { none },
+      inset: (x: 4pt, y: 3pt),
+      table.header(..d.tax_header.map(c => text(weight: "bold", c))),
+      ..d.taxes.map(r => r.map(c => text(c))).flatten(),
+    )
+    v(2mm)
+  }
   #table(
     columns: (1fr, auto),
     align: (left, right),

@@ -74,13 +74,15 @@ func (d Document) renderInput() (invoicepdf.Input, error) {
 	for _, l := range d.Lines {
 		in.Lines = append(in.Lines, invoicepdf.Line{
 			Name: l.Name, Description: str(l.Description), Quantity: l.Quantity, UnitCode: l.UnitCode,
-			UnitPrice: l.UnitPrice, PriceBaseQuantity: l.PriceBaseQuantity, TaxRate: l.TaxRate, NetAmount: l.LineNetAmount,
+			UnitPrice: l.UnitPrice, PriceBaseQuantity: l.PriceBaseQuantity,
+			TaxCategory: l.TaxCategory, TaxRate: l.TaxRate, NetAmount: l.LineNetAmount,
 			PeriodStart: l.PeriodStart, PeriodEnd: l.PeriodEnd,
 		})
 	}
 	for _, b := range d.Breakdowns {
 		in.Breakdown = append(in.Breakdown, invoicepdf.TaxSubtotal{
-			TaxRate: b.TaxRate, TaxableAmount: b.TaxableAmount, TaxAmount: b.TaxAmount,
+			TaxCategory: b.TaxCategory, TaxRate: b.TaxRate, TaxableAmount: b.TaxableAmount, TaxAmount: b.TaxAmount,
+			ExemptionReason: cii.ExemptionReason(b.TaxCategory),
 		})
 	}
 	for _, p := range d.Parties {

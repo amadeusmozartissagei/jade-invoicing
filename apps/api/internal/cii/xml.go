@@ -113,11 +113,13 @@ type accountXML struct {
 }
 
 type headerTax struct {
-	Amount   string `xml:"ram:CalculatedAmount"`      // BT-117
-	Type     string `xml:"ram:TypeCode"`              // always VAT
-	Basis    string `xml:"ram:BasisAmount"`           // BT-116
-	Category string `xml:"ram:CategoryCode"`          // BT-118
-	Rate     string `xml:"ram:RateApplicablePercent"` // BT-119
+	Amount     string  `xml:"ram:CalculatedAmount"`      // BT-117
+	Type       string  `xml:"ram:TypeCode"`              // always VAT
+	Reason     *string `xml:"ram:ExemptionReason"`       // BT-120
+	Basis      string  `xml:"ram:BasisAmount"`           // BT-116
+	Category   string  `xml:"ram:CategoryCode"`          // BT-118
+	ReasonCode *string `xml:"ram:ExemptionReasonCode"`   // BT-121
+	Rate       string  `xml:"ram:RateApplicablePercent"` // BT-119
 }
 
 type termsXML struct {

@@ -40,6 +40,14 @@ const (
 	HalfUp Rounding = "half_up"
 )
 
+// VAT categories (BT-151, UNTDID 5305). Only Standard has a rate above 0; the
+// others are not a rate of 0% but a reason why there is no VAT.
+const (
+	Standard      = "S"  // taxed, at the standard or a reduced rate
+	ReverseCharge = "AE" // the buyer owes the VAT (§ 13b UStG)
+	Exempt        = "E"  // here only: the seller is a small business (§ 19 UStG)
+)
+
 // maxIntegerDigits is the contract's and the database's limit for an amount:
 // at most 16 digits before the decimal point (openapi.yaml, Amount;
 // app.fits_currency).
@@ -99,8 +107,9 @@ func (e *TooLargeError) Error() string {
 
 // ErrInvalidInput reports input the engine does not accept: a quantity or
 // price base quantity that is not positive, a negative price, rate, or
-// prepaid amount, an unknown rounding rule, or negative minor units. The API
-// rejects these before calling Calculate, so this is a programming error.
+// prepaid amount, a rate that does not fit the category, an unknown rounding
+// rule, or negative minor units. The API rejects these before calling
+// Calculate, so this is a programming error.
 var ErrInvalidInput = errors.New("invoicecalc: invalid input")
 
 // Calculate computes the line net amounts, the VAT breakdown, and the totals.
@@ -188,7 +197,8 @@ func check(lines []Line, p Params) error {
 	}
 	for i, l := range lines {
 		if !l.Quantity.IsPositive() || !l.PriceBaseQuantity.IsPositive() ||
-			l.UnitPrice.IsNegative() || l.TaxRate.IsNegative() {
+			l.UnitPrice.IsNegative() || l.TaxRate.IsNegative() ||
+			(l.TaxCategory == Standard) != l.TaxRate.IsPositive() {
 			return fmt.Errorf("%w: line %d", ErrInvalidInput, i)
 		}
 	}
