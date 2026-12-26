@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -38,7 +39,8 @@ var replayedHeaders = []string{"Content-Type", "Location", "ETag"}
 //  4. Run the rest (validation, handler). On a 2xx, store the response in the
 //     same transaction, so the change and its key commit together or not at
 //     all. Errors are not stored: the request changed nothing, and the client
-//     may retry with the same key.
+//     may retry with the same key. A secret that is shown once is not stored
+//     (redactSecret).
 //
 // It runs before request validation because a missing key must get its own
 // code, and because a replayed request was valid when it was first sent.
@@ -110,7 +112,11 @@ func idempotent(log *slog.Logger) func(http.Handler) http.Handler {
 			buf := newBufferWriter()
 			next.ServeHTTP(buf, r)
 			if s := buf.Status(); s >= 200 && s < 300 {
+				var stored []byte
 				headers, err := json.Marshal(keptHeaders(buf.Header()))
+				if err == nil {
+					stored, err = redactSecret(buf.body.Bytes())
+				}
 				if err == nil {
 					err = q.InsertIdempotencyKey(ctx, store.InsertIdempotencyKeyParams{
 						Key:             key,
@@ -119,7 +125,7 @@ func idempotent(log *slog.Logger) func(http.Handler) http.Handler {
 						RequestHash:     hash[:],
 						ResponseStatus:  int16(s), //nolint:gosec // 200 to 299
 						ResponseHeaders: string(headers),
-						ResponseBody:    buf.body.Bytes(),
+						ResponseBody:    stored,
 					})
 				}
 				if err != nil {
@@ -191,6 +197,26 @@ func keptHeaders(h http.Header) map[string]string {
 		}
 	}
 	return out
+}
+
+// redactSecret is the copy of a response body that may be stored. A response
+// that shows a secret once has a secret_redacted member (OneTimeSecret in the
+// contract); its copy has null in place of the secret. Every other body is
+// stored as it was sent. The check is on the body and not on the operation,
+// so a new operation cannot forget it (ADR 0022, V3).
+func redactSecret(body []byte) ([]byte, error) {
+	if !bytes.Contains(body, []byte(`"secret_redacted"`)) {
+		return body, nil
+	}
+	var members map[string]json.RawMessage
+	if json.Unmarshal(body, &members) != nil || members["secret_redacted"] == nil {
+		return body, nil // the text is inside a value or a nested object
+	}
+	if members["secret"] == nil {
+		return nil, errors.New("the response has a secret under an unknown name")
+	}
+	members["secret"], members["secret_redacted"] = json.RawMessage("null"), json.RawMessage("true")
+	return json.Marshal(members)
 }
 
 // replay sends a stored response again, byte for byte.

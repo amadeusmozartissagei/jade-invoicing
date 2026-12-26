@@ -118,6 +118,10 @@ Every error response is an RFC 9457 problem details object (`application/problem
 
 `500` · **Internal error.** Something failed on the server. The response contains no details; quote the `request_id`. A `POST` that failed this way stored nothing, so it is safe to retry with the same `Idempotency-Key`.
 
+### `webhooks_unavailable`
+
+`503` · **Webhooks unavailable.** This server has no key to encrypt webhook secrets with, so it cannot create an endpoint or rotate a secret. The operator has to set one. Nothing was changed.
+
 ## Field errors
 
 Each entry in `errors` has:
@@ -140,5 +144,5 @@ Each entry in `errors` has:
 | `rate_not_valid` | The tax rate is not valid for the jurisdiction on the supply date. For a Japanese credit note: the credited invoice has no line at this rate |
 | `not_allowed` | The field is not allowed here (for example `preceding_invoice_id` on a plain invoice, or setting a non-nullable field to `null`) |
 | `must_match_preceding` | Must equal the preceding invoice's value (for example `customer_id` of a credit note) |
-| `url_not_allowed` | Webhook URL is not `https://` on port 443 |
 | `invalid_period` | A period's end is before its start, or a line's period is not within the document's |
+| `url_not_allowed` | The webhook URL uses a port other than 443, contains a user name or password, or names a private or reserved address. A URL that does not start with `https://` is `invalid_format` |

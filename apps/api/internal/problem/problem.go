@@ -50,6 +50,10 @@ var (
 	InvoiceIncomplete    = Kind{"invoice_incomplete", http.StatusConflict, "Invoice cannot be issued yet"}
 	CreditExceedsInvoice = Kind{"credit_exceeds_invoice", http.StatusConflict, "Credit exceeds invoice"}
 	CorrectionNotAllowed = Kind{"correction_not_allowed", http.StatusConflict, "Correction not allowed"}
+
+	DeliveryNotDead     = Kind{"delivery_not_dead", http.StatusConflict, "Delivery is not dead"}
+	EndpointDisabled    = Kind{"endpoint_disabled", http.StatusConflict, "Endpoint is disabled"}
+	WebhooksUnavailable = Kind{"webhooks_unavailable", http.StatusServiceUnavailable, "Webhooks unavailable"}
 )
 
 // New builds the problem body for kind. detail may be empty.
