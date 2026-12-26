@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>jade-invoicing</title>
+  <!-- The kanji for jade (U+7389). Its three horizontal strokes are the three bands of the German flag. -->
+  <!-- Strokes sit on multiples of 4 so they stay sharp at 16px. -->
+  <rect width="64" height="64" rx="14" fill="#FAF5E9"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#17150F" stroke-opacity=".16"/>
+  <path fill="#0E8A5F" d="M28 8h8v48h-8z"/>
+  <path fill="#17150F" d="M12 8h40v8H12z"/>
+  <path fill="#E0282E" d="M16 28h32v8H16z"/>
+  <path fill="#FFC20E" d="M8 48h48v8H8z"/>
+  <circle cx="45" cy="42" r="4" fill="#0E8A5F"/>
+</svg>

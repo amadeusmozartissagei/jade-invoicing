@@ -27,3 +27,10 @@ docs/domain/sources/bmf-faq-e-rechnung-*.pdf
 # Typst binaries fetched by scripts/fetch-typst.sh (ADR 0017, D9)
 /apps/api/.bin/
 /apps/api/internal/invoicepdf/embedded/typst
+
+# The demo (apps/demo)
+.next/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
