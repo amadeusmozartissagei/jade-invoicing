@@ -1,6 +1,6 @@
 # 0014. Customers CRUD, and how idempotency keys are stored, replayed, and expired
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0025](0025-payments-number-series-and-api-keys.md), K4, amends when a key's use is recorded: after the request, not inside its transaction.
 - **Date:** 2026-11-10
 - **Decided by:** Hamza Pratama (owner) accepted the slice's spec, its 15 acceptance criteria, and the agent's recommendation on all seven open questions (Q1 to Q7 below). The AI coding agent made the smaller implementation choices listed under "Agent's choices", recorded here for his review.
 

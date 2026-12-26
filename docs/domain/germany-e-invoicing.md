@@ -174,7 +174,7 @@ Checked on 2026-11-22. Covers the German title printed on the PDF for the three 
 
 - **The structured invoice is the source of truth.** Generate XRechnung XML or ZUGFeRD XML from the invoice model, and render the PDF from the same model, so the two can never disagree.
 - **Validate every generated E-Rechnung** with the KoSIT validator, and **store the validation report** next to the invoice as evidence. The validator is Java, so it runs in CI and possibly in a separate validation step, not in the Vercel functions.
-- **Invoice numbers:** sequential and unique per tenant and series. This needs a concurrency-safe counter in Postgres.
+- **Invoice numbers:** sequential in each series and unique in the whole tenant, because the number identifies the invoice, not the series (§ 14 Abs. 4 Nr. 4 UStG: "mit einer oder mehreren Zahlenreihen … einmalig vergeben") [UStG-14]. This needs a concurrency-safe counter in Postgres, and series whose formats cannot give the same number (ADR 0025, N1).
 - **Data model** must hold every Pflichtangabe in structured fields: full addresses for both parties, tax number or VAT ID, supply date separate from issue date, and net and tax per rate.
 - **Corrections** are new E-Rechnungen with the matching invoice type that reference the original. Issued invoices are never edited. Payment discounts (Skonto) and later rebates are recorded as events, not as invoice corrections.
 - **Advance payments:** support remainder invoices (Restrechnung) first. If final invoices are added, use the BT-113 / BT-22 method, which is tolerated until 30 Jun 2030.
