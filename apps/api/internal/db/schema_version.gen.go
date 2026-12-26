@@ -3,4 +3,4 @@
 package db
 
 // SchemaVersion is the newest migration this code was built with.
-const SchemaVersion = "20261226140000"
+const SchemaVersion = "20261226150000"
