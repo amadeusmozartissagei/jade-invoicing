@@ -219,6 +219,20 @@ func TestPanicFailsOnlyItsMessage(t *testing.T) {
 	if !strings.Contains(logs.String(), "boom") {
 		t.Errorf("the panic is not in the log: %s", logs)
 	}
+
+	// The same for the hook that records a message as given up: the message
+	// stays, so that the failure is not lost.
+	d = drainer(t, Queue{
+		Name: "panic", MaxAttempts: 1, Handle: func(context.Context, Message) error { return errors.New("no") },
+		GivenUp: func(context.Context, Message) error { panic("boom") },
+	})
+	send(t, admin, "panic", "b")
+	if _, err := d.Drain(t.Context()); err == nil {
+		t.Error("the drain does not report the failed hook")
+	}
+	if n := count(t, admin, `select count(*) from pgmq.q_test_panic`); n != 2 {
+		t.Errorf("%d messages left, want 2", n)
+	}
 }
 
 // A queue that cannot be read is reported, and the others are drained.

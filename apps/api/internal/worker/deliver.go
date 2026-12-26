@@ -63,7 +63,8 @@ func EnqueueDelivery(ctx context.Context, tx pgx.Tx, tenantID, deliveryID uuid.U
 // delivery that is finished ends, and one that comes early waits. So a crash
 // at any point costs at most a second request with the same webhook-id.
 //
-// Neither the URL nor anything the receiver says is logged.
+// The log gets the status and our own error text, never the URL or what the
+// receiver says.
 func Deliver(pool *pgxpool.Pool, log *slog.Logger, keys *webhook.Keyring, sender *webhook.Sender) Handler {
 	return func(ctx context.Context, m Message) error {
 		var msg deliveryMessage
