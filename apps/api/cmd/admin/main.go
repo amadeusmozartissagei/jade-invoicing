@@ -1,13 +1,15 @@
 // Command admin runs operator tasks against the database as postgres, which
 // the API itself never connects as. It creates tenants, creates a key for a
-// tenant that lost its last one, and queues files that failed for good again:
+// tenant that lost its last one, queues files that failed for good again, and
+// encrypts webhook secrets with a new key:
 //
 //	DATABASE_URL=... go run ./cmd/admin create-tenant -name "Beispiel GmbH" -jurisdiction DE -timezone Europe/Berlin
 //	DATABASE_URL=... go run ./cmd/admin create-key -tenant 5d0f1c1e-7a64-4f0b-8f6e-2b9a3c4d5e6f -name replacement
 //	DATABASE_URL=... go run ./cmd/admin requeue-files -invoice 0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e
+//	DATABASE_URL=... JADE_WEBHOOK_KEYS=k2:...,k1:... go run ./cmd/admin reencrypt-webhook-secrets
 //
-// The database URL comes from the environment only, never a flag, so the
-// password stays out of shell history. A new API key is printed once, to
+// The database URL and the keys come from the environment only, never a flag,
+// so they stay out of the list of processes. A new API key is printed once, to
 // stdout, and only its hash is stored. Vercel builds cmd/api only.
 package main
 
@@ -26,11 +28,13 @@ import (
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/admin"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/db"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/webhook"
 )
 
 const usage = `usage: admin create-tenant -name NAME -jurisdiction DE|JP -timezone ZONE [flags]
        admin create-key -tenant ID -name NAME [-expires-in DURATION]
        admin requeue-files -invoice ID | -all
+       admin reencrypt-webhook-secrets
 
 create-tenant creates a tenant, its empty seller profile, and its first API
 key. It prints the key once, on stdout.
@@ -41,6 +45,10 @@ revokes them with the new one.
 
 requeue-files queues files that failed for good again, of one document or of
 all, after the cause is fixed. It prints each one.
+
+reencrypt-webhook-secrets encrypts every webhook signing secret with the first
+key of JADE_WEBHOOK_KEYS. The older keys must still be in the list. Afterwards
+they can be removed from it.
 
 All connect as postgres with the URL in DATABASE_URL.
 `
@@ -88,6 +96,25 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		command = func(ctx context.Context, pool *pgxpool.Pool, stdout, stderr io.Writer) int {
 			return requeueFiles(ctx, pool, invoiceID, stdout, stderr)
+		}
+	case "reencrypt-webhook-secrets":
+		if len(args) > 1 {
+			_, _ = fmt.Fprintf(stderr, "unexpected argument %q\n", args[1])
+			return 2
+		}
+		keys, err := webhook.ParseKeyring(getenv("JADE_WEBHOOK_KEYS"))
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "JADE_WEBHOOK_KEYS: %v\n", err)
+			return 2
+		}
+		command = func(ctx context.Context, pool *pgxpool.Pool, stdout, stderr io.Writer) int {
+			n, err := admin.ReencryptWebhookSecrets(ctx, pool, keys)
+			if err != nil {
+				_, _ = fmt.Fprintln(stderr, err)
+				return 1
+			}
+			_, _ = fmt.Fprintf(stdout, "encrypted the secrets of %d webhook endpoints; every secret now uses the key %q\n", n, keys.Current())
+			return 0
 		}
 	default:
 		_, _ = fmt.Fprint(stderr, usage)

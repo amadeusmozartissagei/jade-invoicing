@@ -1,6 +1,6 @@
 # 0023. One guided demo page that calls the live API and is limited by idempotency keys
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0027](0027-operations.md), O5, corrects the arithmetic of D5 (1.7 days, not 17) and halves its limit.
 - **Date:** 2026-12-26
 - **Decided by:** The AI coding agent, under the roadmap Hamza Pratama delegated on 2026-12-26; for his later review.
 

@@ -6,7 +6,9 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,8 +16,9 @@ import (
 )
 
 // maxConns is kept small because every server instance gets its own pool and
-// all of them share the Supabase transaction pooler. Revisit with the
-// pooler's client limit before the first load test.
+// all of them share the Supabase transaction pooler. That takes 200 clients
+// on the Free plan and runs 15 transactions at once, so more connections here
+// would only wait there (docs/operations/load-test.md).
 const maxConns = 4
 
 // Config parses url into the pool configuration Open uses. Queries use
@@ -28,6 +31,29 @@ func Config(url string) (*pgxpool.Config, error) {
 	}
 	cfg.MaxConns = maxConns
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	return cfg, nil
+}
+
+// LocalConfig is Config for tests and for tools that write test data. It
+// refuses a database on another machine, so none of them can reach production
+// (ADR 0027).
+func LocalConfig(url string) (*pgxpool.Config, error) {
+	if url == "" {
+		return nil, errors.New("TEST_DATABASE_URL is not set; start the local database first")
+	}
+	cfg, err := Config(url)
+	if err != nil {
+		return nil, errors.New("TEST_DATABASE_URL is not a valid database URL")
+	}
+	hosts := []string{cfg.ConnConfig.Host}
+	for _, f := range cfg.ConnConfig.Fallbacks {
+		hosts = append(hosts, f.Host)
+	}
+	for _, h := range hosts {
+		if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return nil, fmt.Errorf("TEST_DATABASE_URL is a database on %q; only one on this machine is allowed", h)
+		}
+	}
 	return cfg, nil
 }
 

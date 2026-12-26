@@ -671,8 +671,9 @@ func TestFindAPIKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// schema_version reads the list of migrations, which has no tenant data.
-		if want := []string{"app.find_api_key(text)", "app.schema_version()"}; !slices.Equal(got, want) {
+		// schema_version reads the list of migrations, and operations_status
+		// counts over all tenants. Neither returns a tenant's data.
+		if want := []string{"app.find_api_key(text)", "app.operations_status()", "app.schema_version()"}; !slices.Equal(got, want) {
 			t.Errorf("security definer functions jade_api can run = %v, want %v", got, want)
 		}
 	})

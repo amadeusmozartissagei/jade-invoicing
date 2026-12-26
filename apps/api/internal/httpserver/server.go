@@ -38,6 +38,8 @@ type Config struct {
 	Files    *objstore.Store
 	// DrainToken guards POST /internal/queue/drain. Empty admits no one.
 	DrainToken string
+	// StatusToken guards GET /internal/status. Empty admits no one.
+	StatusToken string
 	// WebhookKeys encrypts webhook secrets. Nil when JADE_WEBHOOK_KEYS is
 	// not set: endpoints cannot be created, and deliveries wait (ADR 0022).
 	WebhookKeys *webhook.Keyring
@@ -52,7 +54,8 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /healthz", health(cfg.Commit))
 	mux.HandleFunc("GET /readyz", ready(cfg.Logger, cfg.DB))
 	registerV1(mux, cfg)
-	mux.Handle("POST /internal/queue/drain", drainHandler(cfg))
+	mux.Handle("POST /internal/queue/drain", requireToken(cfg.DrainToken, drainHandler(cfg)))
+	mux.Handle("GET /internal/status", requireToken(cfg.StatusToken, statusHandler(cfg.Logger, cfg.DB)))
 
 	h := problemsForUnmatched(mux)
 	h = limitBody(h)

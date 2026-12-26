@@ -4,10 +4,12 @@ package dbtest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/db"
@@ -33,7 +35,7 @@ func URL(t *testing.T) string {
 // check what the API's role cannot see.
 func AdminPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	cfg, err := db.Config(URL(t))
+	cfg, err := db.LocalConfig(URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func AdminPool(t *testing.T) *pgxpool.Pool {
 // tests. opts change the pool's configuration, for example to trace queries.
 func APIPool(t *testing.T, opts ...func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	cfg, err := db.Config(URL(t))
+	cfg, err := db.LocalConfig(URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,4 +74,28 @@ func open(t *testing.T, cfg *pgxpool.Config) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// RolledBack runs do in one snapshot and undoes everything it did. It starts
+// again when another test changed the same rows meanwhile. It is for tests of
+// something that looks at all tenants, in a database that other tests use.
+func RolledBack(t *testing.T, db *pgxpool.Pool, do func(pgx.Tx) error) {
+	t.Helper()
+	errRollBack := errors.New("roll back")
+	for try := 1; ; try++ {
+		err := pgx.BeginTxFunc(t.Context(), db, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+			if err := do(tx); err != nil {
+				return err
+			}
+			return errRollBack
+		})
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01") && try < 10 {
+			continue
+		}
+		if !errors.Is(err, errRollBack) {
+			t.Fatal(err)
+		}
+		return
+	}
 }

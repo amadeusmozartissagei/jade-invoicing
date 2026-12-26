@@ -434,3 +434,16 @@ Built by an agent in its own worktree with a written brief, while another one bu
 - **Results that proved nothing.** Fifteen mutations "failed" only because a new test file did not compile yet, and two runs at the same time deleted each other's databases. All of them ran again, from a copy of the commit and with separate names.
 - **Not strictly test-first.** The tests of erasure and export were written together with the handlers. Those for the NUL character failed first.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-27: Slice 8, second part: operations (ADR 0027)
+
+By the same agent, right after the first part, on a branch of its own. The brief asked for a threat model, a load test, an alert for the free quotas, and a runbook.
+
+- **The threat model found an error in an earlier decision.** ADR 0023 says that one address needs 17 days to use up the month's calls. The brief repeated the number. Checking it against the code showed that a request to the demo causes up to nine calls to the API, which count too. The real number was 1.7 days.
+- **The runbook was tried, not only written.** The restore ran on two local databases, with a comparison of every table and every file. Its SQL ran as well. What needs production is marked as not checked.
+- **A load test that was too kind.** The first numbers had no network between the API and the database. The agent added the time that ADR 0003 had measured, and the result was three to six times lower.
+- **The name of a test is no proof.** The first draft of the threat model gave `TestEscape` as the proof for text in the XML. That test exists and is about something else. The agent then read the tests that it had not read before.
+- **Mutation check.** 48 mutations. Four did not compile at first and were rewritten. Eight passed at first: seven showed weak tests, and one showed a condition that did nothing, which was removed.
+- **Left to the owner.** The token for Vercel's quota can also deploy, because Vercel has no smaller one. The workflow works without it and says so.
+- **Not strictly test-first.** The tests for the new command failed first. Those of the status check were written together with the code.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.

@@ -40,6 +40,7 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | Payments | Works. `invoice.paid` is sent once, when the payments reach the amount due |
 | Erasure and export | Works. Erasing a customer keeps only what tax law asks for, and the database refuses to delete an issued document before its retention period is over |
 | Number series and API keys | Works. Two series can never give the same number, and a tenant cannot revoke its last key |
+| Operations | Works. An alert comes before a free quota is full or when the worker stops. There is a [threat model](docs/security/threat-model.md), a [load test](docs/operations/load-test.md), and a [runbook](docs/operations/runbook.md). There are no backups: the free plan has none, and all data is invented |
 | Live demo | Works. One guided page in English and Japanese, on the public API. Limited to 12 runs a day for each country, because issued invoices stay for years |
 
 The [OpenAPI contract](openapi/openapi.yaml) describes 32 operations. All of them work.
@@ -65,6 +66,7 @@ Some decisions worth reading:
 - A webhook goes to a URL the client chose. The address is checked at the moment of the connection, so a host name cannot lead into a private network ([ADR 0022](docs/adr/0022-webhook-delivery-worker.md)).
 - The tax engine is a pure function, tested against an independent implementation ([ADR 0015](docs/adr/0015-invoice-drafts-and-tax-engine.md)).
 - The demo counts its daily runs without a counter: each run uses up one of the day's idempotency keys ([ADR 0023](docs/adr/0023-public-demo.md)).
+- One number series can issue about 20 invoices a second, because numbers without gaps are given out one after the other. That was measured, and it is far more than the free plan allows ([load test](docs/operations/load-test.md)).
 - Everything runs on free tiers, which shaped the background jobs ([ADR 0003](docs/adr/0003-background-jobs-on-free-tier.md)).
 
 All decisions are in [`docs/adr`](docs/adr). Every legal rule in the code has a source in [`docs/domain`](docs/domain).

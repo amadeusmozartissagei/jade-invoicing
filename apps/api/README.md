@@ -28,9 +28,10 @@ golangci-lint run ./...
 - `GET /healthz`: the process is up, and the deployed commit. Never touches the database.
 - `GET /readyz`: asks for the schema version as `jade_api`; `200` when the database answers within 5 seconds and has every migration this build needs, `503` otherwise. The log names the missing migration. `.github/workflows/keep-alive.yml` calls it twice a day so the Supabase Free project does not pause (ADR 0013).
 
-## Internal endpoint
+## Internal endpoints
 
 - `POST /internal/queue/drain`: works through the job queues (`write_xrechnung`, `render_pdf`, `webhook_deliveries`) at the same time and answers counts per queue. Each file queue makes one file at a time; webhooks go out 16 at once. It answers within 23 seconds: it starts no file after 15 and no webhook after 6 (ADR 0022, V5). A `pg_cron` job calls it through `pg_net` every 10 seconds when a message is waiting and Vault holds `drain_url` and `drain_token` (ADR 0017, D5). Needs `Authorization: Bearer <JADE_DRAIN_TOKEN>`; anything else gets `401`. Not part of the public contract.
+- `GET /internal/status`: six numbers with their limits, such as the size of the database and the age of the oldest waiting job. `200` when all is well, `503` when somebody has to look, for example because a file failed. `.github/workflows/status.yml` asks twice a day (ADR 0027). Needs `Authorization: Bearer <JADE_STATUS_TOKEN>`. What to do about each number: [runbook](../../docs/operations/runbook.md).
 
 ## Environment
 
@@ -40,10 +41,11 @@ golangci-lint run ./...
 | `DATABASE_URL` | `cmd/admin` | Connection as `postgres`. Never passed as a flag, so it stays out of shell history |
 | `PORT` | `cmd/api` | Listen port, default 8080; Vercel sets it |
 | `JADE_DRAIN_TOKEN` | `cmd/api` | Bearer token of `/internal/queue/drain`, the same value as the Vault secret `drain_token`. Unset: the endpoint answers `401` to everyone |
+| `JADE_STATUS_TOKEN` | `cmd/api` | Bearer token of `/internal/status`, the same value as the GitHub secret of that name. Unset: the endpoint answers `401` to everyone |
 | `JADE_S3_ENDPOINT`, `JADE_S3_REGION`, `JADE_S3_ACCESS_KEY_ID`, `JADE_S3_SECRET_ACCESS_KEY` | `cmd/api` | Supabase Storage's S3 endpoint and access key (ADR 0017, P5). Unset: renders fail and stay queued; `GET /files` answers `500` once a file exists |
 | `JADE_WEBHOOK_KEYS` | `cmd/api` | Keys that encrypt webhook secrets, `<id>:<base64 of 32 bytes>`, comma-separated; the first one encrypts, all decrypt (see [Webhook secrets](#webhook-secrets)). Unset or not valid: creating an endpoint and rotating a secret answer `503`, and deliveries wait |
 | `JADE_TYPST_BIN` | `cmd/api` | Typst binary for local runs. The Vercel build embeds the binary instead (`-tags typst_embedded`, see `vercel.json`) |
-| `TEST_DATABASE_URL` | tests | The local database as `postgres` |
+| `TEST_DATABASE_URL` | tests, `internal/loadtest`, `internal/demoserver` | The local database as `postgres`. A database on another machine is refused |
 | `TEST_S3_ENDPOINT`, `TEST_S3_REGION`, `TEST_S3_ACCESS_KEY_ID`, `TEST_S3_SECRET_ACCESS_KEY` | tests in CI | The real Storage. Unset: an in-memory store. Values: `STORAGE_S3_URL`, `S3_PROTOCOL_REGION`, `S3_PROTOCOL_ACCESS_KEY_ID`, `S3_PROTOCOL_ACCESS_KEY_SECRET` from `supabase status -o env` |
 | `PDF_SAMPLE_DIR` | tests | When set, `internal/invoicepdf` writes sample PDFs there, for the validators below |
 
@@ -71,12 +73,13 @@ The lost keys keep working until the tenant revokes them with the new one (ADR 0
 echo "k1:$(openssl rand -base64 32)"
 ```
 
-Losing the key makes every stored signing secret unreadable; each client then has to rotate. To change the key, put a new one with a new ID in front (`k2:...,k1:...`). New secrets use it, and old ones still open. Remove the old key when no row names it any more:
+Losing the key makes every stored signing secret unreadable; each client then has to rotate. To change the key, put a new one with a new ID in front (`k2:...,k1:...`) and deploy. New secrets use it, and old ones still open. Then encrypt the old ones again, and remove the old key from the list:
 
-```sql
-select count(*) from app.webhook_endpoints
-where secret_key_id = 'k1' or (previous_secret_key_id = 'k1' and previous_secret_expires_at > now());
+```bash
+DATABASE_URL=... JADE_WEBHOOK_KEYS=k2:...,k1:... go run ./cmd/admin reencrypt-webhook-secrets
 ```
+
+It is one transaction and prints only the number of endpoints. When a secret does not open, it names the endpoint and changes nothing.
 
 ## Making failed files again
 
@@ -118,15 +121,16 @@ CI runs the same scripts (ADR 0020, ADR 0021). They need Java 11 or newer, excep
 |---|---|
 | `cmd/api` | Entrypoint; Vercel's Go preset starts it and sets `PORT` |
 | `internal/api` | Generated from the contract by `oapi-codegen`, plus a generated copy of `openapi.yaml` that the server embeds; do not edit either |
-| `cmd/admin` | Operator command (`create-tenant`, `create-key`, `requeue-files`), runs as `postgres`; not deployed |
+| `cmd/admin` | Operator command (`create-tenant`, `create-key`, `requeue-files`, `reencrypt-webhook-secrets`), runs as `postgres`; not deployed |
 | `internal/httpserver` | Routes, middleware (API key auth and the per-request tenant transaction, request validation), and handlers |
 | `internal/apikey` | API key format: generate, parse, hash (ADR 0012) |
 | `internal/reqvalidate` | Checks requests against the embedded contract and maps failures to field errors |
-| `internal/admin` | What `cmd/admin` does: create tenants and keys, queue failed files again |
+| `internal/admin` | What `cmd/admin` does: create tenants and keys, queue failed files again, encrypt webhook secrets with a new key |
 | `internal/problem` | RFC 9457 error responses (codes in `docs/api/errors.md`) |
 | `internal/db` | Postgres pool (`pgx`, exec mode) and the transactions that set the tenant for RLS: `InTenantTx`, and `InTenantSnapshot` for reads |
 | `internal/store` | Queries: SQL in `queries/`, Go generated by `sqlc` from it and `supabase/migrations` (`sqlc.yaml`); `FindAPIKey` is hand-written. The schema's acceptance tests are in `schema_test.go` |
 | `internal/dbtest` | Test helpers: a pool as `postgres` for setup, and one that runs as `jade_api` |
+| `internal/loadtest` | Load test against the local database (`docs/operations/load-test.md`); not deployed |
 | `internal/contracttest` | Test helper that checks responses against the contract |
 | `internal/invoicepdf` | Renders an issued document as PDF/A-3b with Typst; the template and fonts are in `assets/` (Noto Sans and Noto Sans JP, SIL OFL 1.1, licenses beside them) |
 | `internal/cii` | Writes a German document as CII XML, for XRechnung and ZUGFeRD, and checks whether it can be valid (ADR 0020). `codes/` has the countries and units the validator knows |

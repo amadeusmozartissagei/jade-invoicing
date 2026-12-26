@@ -49,6 +49,9 @@ func ParseKeyring(s string) (*Keyring, error) {
 	return k, nil
 }
 
+// Current is the ID of the key that encrypts.
+func (k *Keyring) Current() string { return k.current }
+
 // Seal encrypts the secret of one endpoint and names the key it used. The
 // endpoint is authenticated too, so the ciphertext opens for no other one.
 func (k *Keyring) Seal(endpoint uuid.UUID, secret []byte) (ciphertext []byte, keyID string) {

@@ -305,13 +305,16 @@ pause
 
 # ── 5 ─────────────────────────────────────────────────────────────────────
 stage "Vercel: limit requests per visitor"
-say "One firewall rule, the one that Hobby includes: 400 requests in 10 minutes"
+say "One firewall rule, the one that Hobby includes: 200 requests in 10 minutes"
 say "for each address, static files not counted. More get 429 before any function runs."
+rule=add
 if in_demo vercel firewall rules list 2>&1 | grep -q "$RULE"; then
-  note "✓ the rule $RULE is there"
-elif confirm "Add and publish the rule?"; then
-  in_demo vercel firewall rules add "$RULE" --condition '{"type":"path","op":"pre","value":"/_next/","neg":true}' \
-    --action rate_limit --rate-limit-window 600 --rate-limit-requests 400 --rate-limit-keys ip --yes >/dev/null &&
+  note "✓ the rule $RULE is there. Publishing sets its limit again."
+  rule=update # the limit was 400 at first (ADR 0027, O5)
+fi
+if confirm "Publish the rule?"; then
+  in_demo vercel firewall rules "$rule" "$RULE" --condition '{"type":"path","op":"pre","value":"/_next/","neg":true}' \
+    --action rate_limit --rate-limit-window 600 --rate-limit-requests 200 --rate-limit-keys ip --yes >/dev/null &&
     in_demo vercel firewall publish --yes >/dev/null && note "✓ published" || SKIPPED+=("firewall rule $RULE")
 else
   SKIPPED+=("firewall rule $RULE")

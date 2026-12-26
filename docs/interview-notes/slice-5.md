@@ -27,7 +27,7 @@ The decisions and their sources are in [ADR 0023](../adr/0023-public-demo.md).
 
 **What can an attacker do?**
 - Use up the day with three or more addresses. Then others see the newest finished run, with the whole story.
-- Send many requests. A firewall rule stops an address after 400 in 10 minutes. One address could still use up the month's free function calls in about 17 days. I accept that and wrote it down.
+- Send many requests. A firewall rule stops an address after 200 in 10 minutes. One address could still use up the month's free function calls in a few days. I accept that, wrote it down, and get an alert when half is used ([slice 8](slice-8.md)).
 - They cannot read other documents: a run must belong to one of the four invented buyers. They cannot send text to the API, because there is no field for text.
 
 **Somebody opens the link of my run while it is in the middle. What do they see?**

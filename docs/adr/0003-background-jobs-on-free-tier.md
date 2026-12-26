@@ -1,6 +1,6 @@
 # 0003. Background jobs: pgmq queue, drained by Go on Vercel, triggered by pg_cron
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0027](0027-operations.md), O10, adds the cleanup of `cron.job_run_details`.
 - **Date:** 2026-11-01
 - **Decided by:** Hamza Pratama (owner), based on a spike run by the AI coding agent
 

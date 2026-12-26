@@ -25,6 +25,7 @@ func TestRunRejectsBeforeConnecting(t *testing.T) {
 		"key that expired":          {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e", "-name", "x", "-expires-in", "-1h"},
 		"key extra argument":        {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e", "-name", "x", "oops"},
 		"key without database":      {"create-key", "-tenant", "0b6c8e1d-2f3a-4b5c-9d6e-7f8a9b0c1d2e", "-name", "x"},
+		"reencrypt without keys":    {"reencrypt-webhook-secrets"},
 		"no database url":           {"create-tenant", "-name", "x", "-jurisdiction", "DE", "-timezone", "Europe/Berlin"},
 	}
 	for name, args := range cases {
@@ -39,6 +40,29 @@ func TestRunRejectsBeforeConnecting(t *testing.T) {
 		}
 		if stdout.Len() != 0 {
 			t.Errorf("%s: wrote to stdout: %q", name, stdout.String())
+		}
+	}
+}
+
+func TestReencryptChecksItsInput(t *testing.T) {
+	const valid = "k1:MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
+	for _, c := range []struct {
+		keys, want string
+		args       []string
+	}{
+		{"k1:c2hvcnQ=", "JADE_WEBHOOK_KEYS: key 1 is not 32 bytes in base64\n", nil},
+		{valid, "unexpected argument \"k2\"\n", []string{"k2"}},
+		{valid, "DATABASE_URL is not set; it must connect as postgres\n", nil},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), append([]string{"reencrypt-webhook-secrets"}, c.args...), &stdout, &stderr, func(name string) string {
+			if name == "JADE_WEBHOOK_KEYS" {
+				return c.keys
+			}
+			return ""
+		})
+		if code != 2 || stderr.String() != c.want || stdout.Len() != 0 {
+			t.Errorf("%s %v: exit %d, stderr %q, want 2 and %q", c.keys, c.args, code, stderr.String(), c.want)
 		}
 	}
 }
