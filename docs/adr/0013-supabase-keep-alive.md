@@ -1,6 +1,6 @@
 # 0013. Keep the Supabase Free project awake with a scheduled query through `/readyz`
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0027](0027-operations.md), O5, limits requests with a firewall rule, and O3 watches the quotas in a workflow of its own.
 - **Date:** 2026-11-10
 - **Decided by:** Hamza Pratama (owner) decided to add the keep-alive now, before slice 7b. The AI coding agent made the design choices below and did the research, for his review.
 

@@ -1,6 +1,6 @@
 # Interview notes: slice 8, GDPR and operations
 
-The decisions and their sources are in [ADR 0026](../adr/0026-erasure-and-export.md).
+The decisions and their sources are in [ADR 0026](../adr/0026-erasure-and-export.md) for erasure and export, and in [ADR 0027](../adr/0027-operations.md) for operations.
 
 ## Erasure and export
 
@@ -58,3 +58,45 @@ The decisions and their sources are in [ADR 0026](../adr/0026-erasure-and-export
 
 **Which follow-ups did you not build?**
 - Reversing a payment. "Paid" could then become "not paid", and the promise to send `invoice.paid` exactly once would be gone. That needs a new design, not a small fix.
+
+## Operations
+
+**How do you know that production is broken?**
+- A workflow on GitHub asks the API twice a day for six numbers: database size, file size, the oldest waiting job, failed files, dead webhooks, and failing scheduled jobs.
+- If one is over its limit, the API answers 503, the workflow fails, and GitHub sends an email. No extra service, no cost.
+- It is slow: up to half a day. For invented invoices that is enough. With real customers I would use a monitoring service.
+
+**Why does the status check have its own token?**
+- GitHub holds it. If it leaks there, it must not be able to start the worker.
+
+**What did the threat model find?**
+- The API had no request limit. One address could have used up the month's free calls in under three hours. It gets a firewall rule.
+- My own calculation for the demo was wrong. I had counted the visits to the page, but each visit also makes the page's server call the API, up to nine times. Not 17 days, but under two. I halved the limit and check twice a day.
+- The key that encrypts webhook secrets could never be thrown away. Now there is a command.
+- Some things I accept and wrote down, such as API keys without scopes.
+
+**How do you change the key that encrypts the secrets, without downtime?**
+- The server can hold several keys. The first one encrypts, all of them decrypt.
+- I add the new key in front and deploy. Then a command encrypts every stored secret again, in one transaction. Then I remove the old key.
+- The order matters. If the command ran first, the running server could not open the secrets.
+
+**How many requests can it take?**
+- With the delay of the real network added, one server answers about 140 reads a second. Then its four database connections are busy.
+- Issuing invoices stops earlier: about 20 a second for one number series.
+
+**Why is issuing so slow, and how do you know it is not the connections?**
+- I ran the same test with 16 connections instead of 4. It went from 20 to 23. So it is something else.
+- It is the lock on the number series. Numbers must not have gaps, so an invoice holds the counter until its transaction is finished. After it takes the number, 16 more statements follow, each with a trip over the network.
+- I could cut that to 11 easily. I did not, because 20 a second is far more than the free plan allows in a month.
+
+**Why did you write your own load test instead of using k6?**
+- A k6 script needs a URL. With the wrong one, I would attack my own production and lose the free plan for 30 days. My program starts the API itself and refuses a database on another machine.
+- It sends requests at a fixed rate and does not wait for answers. Otherwise a slow server slows the test down, and the numbers look too good.
+
+**You have no backups?**
+- Correct. The free plan has none, and all data is invented. An automatic dump in a public repository would need encryption and would keep the data of people who were erased.
+- I tested how to restore from a manual dump: 22 tables were identical. The files are not in a dump, but the program can make them again, and they had the same checksum.
+- With real customers this would be wrong. The law tells them to keep invoices for years. The first thing I would pay for is backups.
+
+**After a restore, people who asked for erasure are back. What then?**
+- Every erasure after the dump has to be done again. The audit log says which ones. That step is in the runbook.
