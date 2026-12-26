@@ -516,9 +516,8 @@ func (h *handlers) seriesFor(ctx context.Context, given *uuid.UUID, errs *fieldE
 // checkDraft checks the domain rules the contract cannot express, adding
 // field errors to errs, and computes the totals when there are none.
 //
-// A line's rate must be valid for the jurisdiction on the supply date. A
-// draft may not have one yet; then the rate must be valid today in the
-// tenant's time zone. Issue checks again against the final date. When the
+// A line's rate must be valid for the jurisdiction on the supply date, see
+// rateDates. Issue checks again against the final date. When the
 // lines are not in the request body (a PATCH of other fields), a rate that
 // the new date makes invalid is reported at the date field instead, since
 // pointers point into the request body.
@@ -538,7 +537,7 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 		errs.add("/supply_period_end", codeInvalidPeriod, "The supply period ends before it starts.")
 	}
 
-	onDate, datePtr, err := rateDate(t, d)
+	first, last, datePtr, err := rateDates(t, d)
 	if err != nil {
 		return invoicecalc.Result{}, err
 	}
@@ -573,7 +572,8 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 				Jurisdiction: t.Jurisdiction,
 				TaxCategory:  l.TaxCategory,
 				Rate:         l.TaxRate,
-				OnDate:       onDate,
+				FirstDay:     first,
+				LastDay:      last,
 			})
 			if err != nil {
 				return invoicecalc.Result{}, fmt.Errorf("check rate: %w", err)
@@ -581,7 +581,11 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 			valid[key] = ok
 		}
 		if !ok {
-			detail := fmt.Sprintf("%s%% is not a %s rate on %s.", l.TaxRate, t.Jurisdiction, onDate.Format(time.DateOnly))
+			when := "on " + last.Format(time.DateOnly)
+			if first.Before(last) {
+				when = "between " + first.Format(time.DateOnly) + " and " + last.Format(time.DateOnly)
+			}
+			detail := fmt.Sprintf("%s%% is not a %s rate %s.", l.TaxRate, t.Jurisdiction, when)
 			if isReturn {
 				detail = fmt.Sprintf("The credited invoice has no line at %s%%; a return is taxed at the rate of the original sale.", l.TaxRate)
 			}
@@ -619,20 +623,29 @@ func checkDraft(ctx context.Context, t store.AppTenant, rounding invoicecalc.Rou
 	return res, nil
 }
 
-// rateDate is the date a draft's rates must be valid on, and the pointer of
-// the field it came from: the supply date, else the end of the supply period,
-// else its start, else today in the tenant's time zone (pointer "").
-func rateDate(t store.AppTenant, d *draft) (time.Time, string, error) {
+// rateDates are the first and last day of which one must have a draft's rate,
+// and the pointer of the field they came from: the supply date, else the
+// supply period, else today in the tenant's time zone (pointer "").
+//
+// In Germany only the last day of a period counts. In Japan every day does: a
+// monthly invoice lists deliveries, each taxed at the rate of its own day, so
+// one that crosses a change of rates states both [NTA-FOOD-QA 問1-3, 問2-2]
+// (ADR 0024).
+func rateDates(t store.AppTenant, d *draft) (first, last time.Time, pointer string, err error) {
 	switch {
 	case d.SupplyDate != nil:
-		return *d.SupplyDate, "/supply_date", nil
+		return *d.SupplyDate, *d.SupplyDate, "/supply_date", nil
 	case d.SupplyPeriodEnd != nil:
-		return *d.SupplyPeriodEnd, "/supply_period_end", nil
+		first = *d.SupplyPeriodEnd
+		if t.Jurisdiction == "JP" && d.SupplyPeriodStart != nil {
+			first = *d.SupplyPeriodStart
+		}
+		return first, *d.SupplyPeriodEnd, "/supply_period_end", nil
 	case d.SupplyPeriodStart != nil:
-		return *d.SupplyPeriodStart, "/supply_period_start", nil
+		return *d.SupplyPeriodStart, *d.SupplyPeriodStart, "/supply_period_start", nil
 	}
 	today, err := tenantToday(t)
-	return today, "", err
+	return today, today, "", err
 }
 
 // tenantToday is today's date in the tenant's time zone, which decides
