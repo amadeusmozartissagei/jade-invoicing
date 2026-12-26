@@ -115,8 +115,20 @@ Money received for an issued invoice, recorded after issue and never changed; an
 _Avoid_: Settlement, receipt
 
 **Retention period**:
-How long an issued document must be kept: 8 years from the end of the issue year in Germany, 7 years from two months after the fiscal year end in Japan.
+How long an issued document must be kept at least: 8 years from the end of the issue year in Germany, 7 years from two months after the fiscal year end in Japan.
 _Avoid_: Archive period, TTL
+
+**Erasure**:
+Removing data for good because no reason to keep it is left: of a customer on request, with its drafts, or of an issued document after its retention period.
+_Avoid_: Deletion (that is for drafts), anonymisation
+
+**Restricted document**:
+An issued document whose customer was erased; it is kept only because tax law asks for it, and left out of normal lists.
+_Avoid_: Blocked, archived, hidden
+
+**Export**:
+All data about one customer in one machine-readable answer, for a request for access.
+_Avoid_: Backup, report, dump
 
 ## Output
 

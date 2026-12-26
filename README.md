@@ -24,10 +24,11 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | ZUGFeRD for Germany | Works. Every German PDF carries the invoice as XML; CI runs veraPDF, Mustang, and KoSIT |
 | Webhooks | Works. Signed events with retries, secret rotation, a delivery log, and redelivery |
 | Payments | Works. `invoice.paid` is sent once, when the payments reach the amount due |
+| Erasure and export | Works. Erasing a customer keeps only what tax law asks for, and the database refuses to delete an issued document before its retention period is over |
 | Number series and API keys | Works. Two series can never give the same number, and a tenant cannot revoke its last key |
 | Live demo | Planned |
 
-The [OpenAPI contract](openapi/openapi.yaml) describes 29 operations. All of them work.
+The [OpenAPI contract](openapi/openapi.yaml) describes 32 operations. All of them work.
 
 ## How it works
 
@@ -46,6 +47,7 @@ Some decisions worth reading:
 
 - The database enforces the rules too. Triggers refuse changes to issued documents, and row-level security separates tenants even if the Go code forgets to ([ADR 0007](docs/adr/0007-data-model-invariants-in-postgres.md)).
 - Issuing is one transaction: totals, number, event, and queue message commit together or not at all ([ADR 0016](docs/adr/0016-issue-void-correct-and-outbox.md)).
+- A person can ask for erasure while tax law asks for their invoices. The API removes what no law keeps, marks the rest as restricted, and leaves the end of the retention period to the client ([ADR 0026](docs/adr/0026-erasure-and-export.md)).
 - A webhook goes to a URL the client chose. The address is checked at the moment of the connection, so a host name cannot lead into a private network ([ADR 0022](docs/adr/0022-webhook-delivery-worker.md)).
 - The tax engine is a pure function, tested against an independent implementation ([ADR 0015](docs/adr/0015-invoice-drafts-and-tax-engine.md)).
 - Everything runs on free tiers, which shaped the background jobs ([ADR 0003](docs/adr/0003-background-jobs-on-free-tier.md)).
