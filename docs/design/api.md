@@ -170,7 +170,7 @@ One resource for all three document types (D3).
 | `GET /v1/invoices/{id}` | Read, with lines, tax breakdown, totals, status, and the derived payment state. This is the **status polling** endpoint |
 | `PATCH /v1/invoices/{id}` | Edit a draft (A4, A5) |
 | `DELETE /v1/invoices/{id}` | Delete a draft |
-| `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing |
+| `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing. In Germany that includes what an XRechnung needs, when the customer is a business established there (ADR 0020) |
 | `POST /v1/invoices/{id}/void` | Void an issued invoice or corrected invoice (D4). Body: `reason`. Returns the voided original and the full credit note issued with it |
 | `GET /v1/invoices/{id}/files` | Files with signed download URLs, and the status of each file (A8) |
 | `POST /v1/invoices/{id}/payments` | Record a payment (D9) |
@@ -180,9 +180,16 @@ One resource for all three document types (D3).
 
 Correcting an invoice (D10) is a `POST /v1/invoices` with `document_type: corrected_invoice` and `preceding_invoice_id`, then `issue`. A convenience endpoint that copies the original's lines into a new correction draft can be added later without breaking anything.
 
-**Files (A8).** A file entry has `kind`, `content_type`, `byte_size`, `sha256`, `url`, and `url_expires_at`. The URL is a Supabase Storage signed URL valid for a few minutes, so files never pass through a Vercel function (4.5 MB limit, ADR 0001) and a leaked URL soon stops working. A JSON response is easier to test and to document than a redirect, and it carries the hash. Files are made by a queue job after issue (ADR 0017), so `data` is empty at first.
+**Files (A8).** A file entry has `kind`, `content_type`, `byte_size`, `sha256`, `generator_checked_with`, `url`, and `url_expires_at`. The URL is a Supabase Storage signed URL valid for a few minutes, so files never pass through a Vercel function (4.5 MB limit, ADR 0001) and a leaked URL soon stops working. A JSON response is easier to test and to document than a redirect, and it carries the hash. Files are made by a queue job after issue (ADR 0017), so `data` is empty at first.
 
 `statuses` has one `kind` and `status` per file the document will have: `pending`, `ready` (it is in `data`), or `failed`. A client polls while a file is `pending`. A `failed` file needs the operator, who queues it again; the response does not say why it failed (ADR 0019).
+
+The kinds in use (ADR 0020):
+
+- `pdf`: every document. A German one also carries the invoice as XML, which makes it a ZUGFeRD file.
+- `xrechnung`: the XRechnung 3.0 file of a German document. A document for a customer that needs no E-Rechnung has it only when its data is complete, and `statuses` shows whether it has.
+
+`generator_checked_with` lists the validators, with their versions, that the software which made the file passes in CI. They did not check this file.
 
 ### Webhook endpoints and deliveries
 

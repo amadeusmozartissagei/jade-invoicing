@@ -79,12 +79,14 @@ No Docker (ADR 0018). `pgmq` is the real one; `pg_cron`, `pg_net`, Vault, and th
 
 ```bash
 sh scripts/fetch-validators.sh        # veraPDF, Mustang, KoSIT into .bin/, about 100 MB; on Windows also a Java
-mkdir -p .bin/samples
-PDF_SAMPLE_DIR="$PWD/.bin/samples" go test ./internal/invoicepdf -run TestWrite -count=1
+mkdir -p .bin/samples .bin/xml-samples
+PDF_SAMPLE_DIR="$PWD/.bin/samples" XML_SAMPLE_DIR="$PWD/.bin/xml-samples" \
+  go test ./internal/invoicepdf ./internal/cii ./internal/worker -run TestWrite -count=1
+sh scripts/validate-xml.sh .bin/xml-samples
 sh scripts/validate-pdfs.sh .bin/samples
 ```
 
-CI runs the same scripts (ADR 0021). They need Java 11 or newer, except on Windows.
+CI runs the same scripts (ADR 0020, ADR 0021). They need Java 11 or newer, except on Windows.
 
 ## Layout
 
@@ -103,11 +105,12 @@ CI runs the same scripts (ADR 0021). They need Java 11 or newer, except on Windo
 | `internal/dbtest` | Test helpers: a pool as `postgres` for setup, and one that runs as `jade_api` |
 | `internal/contracttest` | Test helper that checks responses against the contract |
 | `internal/invoicepdf` | Renders an issued document as PDF/A-3b with Typst; the template and fonts are in `assets/` (Noto Sans and Noto Sans JP, SIL OFL 1.1, licenses beside them) |
+| `internal/cii` | Writes a German document as CII XML, for XRechnung and ZUGFeRD, and checks whether it can be valid (ADR 0020). `codes/` has the countries and units the validator knows |
 | `internal/zugferd` | Finishes a Typst PDF with an attached CII file as a ZUGFeRD file (ADR 0021) |
 | `internal/objstore` | Supabase Storage through its S3 protocol: upload and presigned downloads (`aws-sdk-go-v2`) |
 | `internal/objstoretest`, `internal/typsttest` | Test helpers: the file store, and the Typst binary |
-| `internal/worker` | Drains the `pgmq` queues, with the `render_pdf` handler, and keeps the state of each file job |
-| `scripts/fetch-validators.sh`, `scripts/validate-pdfs.sh` | Download the pinned PDF and e-invoice validators, and run them on the samples |
+| `internal/worker` | Drains the `pgmq` queues, with the handlers that make the PDF (`render_pdf`) and the XRechnung (`write_xrechnung`), and keeps the state of each file job |
+| `scripts/fetch-validators.sh`, `scripts/validate-xml.sh`, `scripts/validate-pdfs.sh` | Download the pinned PDF and e-invoice validators, and run them on the samples |
 | `scripts/fetch-typst.sh` | Downloads the pinned Typst release (Apache-2.0) and checks its SHA-256; the binary is never committed |
 
 ## Database role

@@ -52,7 +52,7 @@ Every error response is an RFC 9457 problem details object (`application/problem
 
 ### `invoice_incomplete`
 
-`409` · **Invoice cannot be issued yet.** The draft, the seller profile, or the customer lacks data needed to issue. `errors` lists everything missing (see [Field errors](#field-errors)); complete it and issue again.
+`409` · **Invoice cannot be issued yet.** The draft, the seller profile, or the customer lacks data needed to issue. `errors` lists everything missing or wrong (see [Field errors](#field-errors)); complete it and issue again. A German document for a business established in Germany must also have what an XRechnung needs, such as the seller's contact person and IBAN and the customer's `email` (ADR 0020).
 
 ### `credit_exceeds_invoice`
 
@@ -131,7 +131,7 @@ Each entry in `errors` has:
 | `required` | Missing (in the request, or missing to issue) |
 | `unknown_field` | The request has a field this endpoint does not accept. Unknown fields are rejected, not ignored, so a misspelled field cannot be lost silently |
 | `invalid_format` | Wrong type or format (a number instead of a decimal string, a malformed date, UUID, or email) |
-| `invalid_value` | Not one of the allowed values |
+| `invalid_value` | Not one of the allowed values. When issuing in Germany also: a value that an e-invoice cannot have, such as an IBAN with wrong check digits |
 | `too_long` | Longer than the maximum length |
 | `too_many_items` | More items than allowed (for example over 500 lines) |
 | `out_of_range` | Outside the allowed range (for example `limit`, `padding`) |
@@ -141,4 +141,4 @@ Each entry in `errors` has:
 | `not_allowed` | The field is not allowed here (for example `preceding_invoice_id` on a plain invoice, or setting a non-nullable field to `null`) |
 | `must_match_preceding` | Must equal the preceding invoice's value (for example `customer_id` of a credit note) |
 | `url_not_allowed` | Webhook URL is not `https://` on port 443 |
-| `invalid_period` | A period's end is before its start |
+| `invalid_period` | A period's end is before its start, or a line's period is not within the document's |

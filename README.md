@@ -9,7 +9,7 @@ A company calls the API to manage its customers and issue invoices to them. The 
 - **Tax.** German VAT and Japanese consumption tax, exact decimals, rounded once per rate and invoice.
 - **Numbers.** Gapless per number series, also when many invoices are issued at once.
 - **Immutability.** An issued invoice cannot change. Corrections are new documents that point to the original.
-- **Files.** Every issued document becomes an archival PDF/A-3b.
+- **Files.** Every issued document becomes an archival PDF/A-3b. German ones also become an XRechnung.
 
 ## Status
 
@@ -19,8 +19,8 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 |---|---|
 | Customers, drafts, tax calculation, issue, void, correct | Works |
 | PDF for Germany and Japan | Works. The API shows whether a file is pending, ready, or failed, and a failed one can be made again |
-| ZUGFeRD e-invoices | The file is built and passes veraPDF, Mustang, and KoSIT; not part of issuing yet |
-| XRechnung e-invoices | Next |
+| XRechnung for Germany | Works. Issuing refuses a domestic B2B invoice that could not become a valid one. CI runs KoSIT's validator on every document type |
+| ZUGFeRD for Germany | Works. Every German PDF carries the invoice as XML; CI runs veraPDF, Mustang, and KoSIT |
 | Webhooks | Events are recorded; delivery is not built yet |
 | Payments, API key and number series operations | In the contract, not built yet |
 | Live demo | Planned |
@@ -35,7 +35,7 @@ flowchart LR
   api -->|one transaction per request, row-level security| db[(Supabase Postgres)]
   api -->|issue: document, number, event, queue message| db
   cron[pg_cron] -->|when the queue has work| drain[Drain endpoint, same Go API]
-  drain -->|render with Typst| files[(Supabase Storage)]
+  drain -->|PDF with Typst, XML| files[(Supabase Storage)]
   client -->|signed download URL| files
 ```
 
