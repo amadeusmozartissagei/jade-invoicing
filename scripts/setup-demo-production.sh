@@ -248,11 +248,13 @@ if [[ -f apps/demo/.vercel/project.json ]]; then
 elif confirm "Create the project $PROJECT if it is missing, and link apps/demo to it?"; then
   vercel project add "$PROJECT" >/dev/null 2>&1 || note "The project exists already."
   in_demo vercel link --yes --project "$PROJECT" >/dev/null
-  in_demo vercel project update --root-directory apps/demo --framework nextjs --source-files-outside-root-directory --yes >/dev/null ||
-    SKIPPED+=("Vercel project settings: root directory apps/demo, framework Next.js")
   in_demo vercel git connect --yes >/dev/null 2>&1 || SKIPPED+=("connect the project to the GitHub repository (Settings > Git)")
 fi
 [[ -f apps/demo/.vercel/project.json ]] || { warn "apps/demo is not linked; the rest needs it."; exit 1; }
+# Also when it was linked before: an earlier run may have stopped in between.
+in_demo vercel project update --root-directory apps/demo --framework nextjs --yes >/dev/null 2>&1 &&
+  note "✓ root directory apps/demo, framework Next.js" ||
+  SKIPPED+=("Vercel project settings: root directory apps/demo, framework Next.js")
 pause
 
 # ── 3 ─────────────────────────────────────────────────────────────────────
