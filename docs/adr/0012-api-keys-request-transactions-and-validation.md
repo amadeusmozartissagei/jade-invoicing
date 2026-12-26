@@ -1,6 +1,6 @@
 # 0012. API key format and checks, one buffered transaction per request, and run-time validation from the embedded contract
 
-- **Status:** Accepted
+- **Status:** Accepted. Amended by [ADR 0019](0019-correctness-and-recovery.md), R2, for `GET` requests.
 - **Date:** 2026-11-02
 - **Decided by:** Hamza Pratama (owner) for the key encoding, the seller-profile scope, and the behaviour without a database URL. The AI coding agent made the other choices, recorded here for his review.
 

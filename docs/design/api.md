@@ -108,6 +108,7 @@ Two people editing the same draft must not overwrite each other silently.
 - `PATCH` and `DELETE` of a draft require `If-Match`. Missing: `428 precondition_required` (RFC 6585). Not matching the current version: `412 precondition_failed` (RFC 9110). Each successful edit increments `version` and returns the new `ETag`.
 - `POST /issue` accepts `If-Match` and checks it when given, so a client can make sure it issues exactly the draft it last saw. It is optional because issue is already protected by its idempotency key.
 - Issued documents do not change content, so they need no precondition.
+- A `GET` reads everything in one database snapshot, so a response never mixes two versions of a draft (ADR 0019).
 
 ## Editing drafts (A5)
 
@@ -171,7 +172,7 @@ One resource for all three document types (D3).
 | `DELETE /v1/invoices/{id}` | Delete a draft |
 | `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing |
 | `POST /v1/invoices/{id}/void` | Void an issued invoice or corrected invoice (D4). Body: `reason`. Returns the voided original and the full credit note issued with it |
-| `GET /v1/invoices/{id}/files` | Files with signed download URLs (A8) |
+| `GET /v1/invoices/{id}/files` | Files with signed download URLs, and the status of each file (A8) |
 | `POST /v1/invoices/{id}/payments` | Record a payment (D9) |
 | `GET /v1/invoices/{id}/payments` | List payments |
 
@@ -179,7 +180,9 @@ One resource for all three document types (D3).
 
 Correcting an invoice (D10) is a `POST /v1/invoices` with `document_type: corrected_invoice` and `preceding_invoice_id`, then `issue`. A convenience endpoint that copies the original's lines into a new correction draft can be added later without breaking anything.
 
-**Files (A8).** A file entry has `kind`, `content_type`, `byte_size`, `sha256`, `url`, and `url_expires_at`. The URL is a Supabase Storage signed URL valid for a few minutes, so files never pass through a Vercel function (4.5 MB limit, ADR 0001) and a leaked URL soon stops working. A JSON response is easier to test and to document than a redirect, and it carries the hash. When the PDF is rendered (at issue or in a queue job) depends on the Typst spike (ADR 0006); the list is empty until a file exists, so the contract works either way.
+**Files (A8).** A file entry has `kind`, `content_type`, `byte_size`, `sha256`, `url`, and `url_expires_at`. The URL is a Supabase Storage signed URL valid for a few minutes, so files never pass through a Vercel function (4.5 MB limit, ADR 0001) and a leaked URL soon stops working. A JSON response is easier to test and to document than a redirect, and it carries the hash. Files are made by a queue job after issue (ADR 0017), so `data` is empty at first.
+
+`statuses` has one `kind` and `status` per file the document will have: `pending`, `ready` (it is in `data`), or `failed`. A client polls while a file is `pending`. A `failed` file needs the operator, who queues it again; the response does not say why it failed (ADR 0019).
 
 ### Webhook endpoints and deliveries
 
@@ -323,7 +326,6 @@ output-options:
 ## Open questions
 
 - **Response and request validation:** settled in ADR 0010 (`libopenapi-validator`, MIT; spec checks structure, Go checks domain rules such as currency decimals). The request validation layer was built with the first phase 1 endpoints (ADR 0012).
-- **PDF rendering time** depends on the Typst spike (ADR 0006); the files endpoint is shaped to work either way.
 
 ## Sources
 

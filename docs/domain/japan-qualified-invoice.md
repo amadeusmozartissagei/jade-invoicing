@@ -1,6 +1,6 @@
 # Japan: Qualified Invoice System (適格請求書等保存方式)
 
-Sources checked on 2026-11-01. This is an engineering summary, not tax advice.
+Sources checked on 2026-11-01; the return invoice's dates and rates and the food rate from 2027 on 2026-12-26. This is an engineering summary, not tax advice.
 
 ## What it is
 
@@ -37,6 +37,8 @@ There is no prescribed layout. An electronic record (電子インボイス) may 
 
 [NTA-EN p.3]
 
+**Food is taxed at 1% from 1 April 2027 to 31 March 2029** (0.78% consumption tax, 0.22% local consumption tax), instead of 8%. Food sold at 8% up to 31 March 2027 and returned after it is returned at 8%. [NTA-FOOD-QA 問1-5] The rate table and the PDF's reduced-rate mark do not know 1% yet (ADR 0019, follow-ups).
+
 ## Rounding rule (端数処理)
 
 - When the per-rate tax amount has a fraction of a yen, round **once per tax rate per invoice**. [NTA-QA-57], [NTA-LEAFLET PDF p.8]
@@ -56,6 +58,9 @@ There is no prescribed layout. An electronic record (電子インボイス) may 
 | False invoices | Prohibited, with penalties |
 
 A return invoice carries the issuer name and registration number, the return date, the date of the original transaction, details of the return (with the reduced-rate mark), the return amount per tax rate, and either the tax amount or the rate per tax rate.
+
+- **Two dates.** The day the return or discount is made, and the day of the original sale. The original sale may be given as a period, for example a month, or as the closing date of a monthly statement. [NTA-QA-FULL 問60, 問61, PDF p.87 to 88]
+- **The original's rate.** A return is taxed at the rate that applied to the original sale, also when the rate has changed since. [NTA-QA-FULL 問29, PDF p.39]
 
 **How to correct an issued document.** When an issued qualified invoice, simplified invoice, or return invoice has an error, the issuer must give the buyer a corrected document (消法57の4④⑤). The NTA names two ways: issue a new document with the error fixed that again states **all** required items, or issue a document that makes its relation to the original clear and states the corrected items. The issuer keeps copies of both the original and the correction. The NTA's example of the first way is titled 請求書《修正》, so the new document shows that it is a correction. [NTA-QA-FULL 問32, 問33, PDF p.43 to 44] Alternatively, the buyer may make a corrected purchase statement (仕入明細書) and have the seller confirm it, and then the seller need not issue a correction. [NTA-QA-FULL 問32]
 
@@ -81,6 +86,7 @@ These affect buyers and small issuers. The platform mainly needs them for report
 - **Validate registration numbers** as `T` + 13 digits. Checking a corporate number's check digit or querying the NTA announcement site is a follow-up (see open questions).
 - **Document types:** qualified invoice, simplified qualified invoice, return invoice, corrected invoice. Issued documents are immutable; a correction is a new document that references the original.
 - **Errors are fixed with a corrected invoice, not a return invoice.** A return invoice (適格返還請求書) is for returns, discounts, and rebates. A plain new invoice with no visible link to the original is not one of the NTA's correction methods, so the platform needs a corrected-invoice document that references the original and restates all items.
+- **A return invoice's own supply date is the day of the return.** The original sale's date comes from the document it refers to. Its rates are the original's, whatever its own date (ADR 0019).
 - **Retention clock** depends on the tenant's taxable period, not only the issue date.
 
 ## Open questions
@@ -97,3 +103,5 @@ These affect buyers and small issuers. The platform mainly needs them for report
 - **[NTA-QA-28]** 国税庁 インボイスQ&A 問28 (少額な対価返還等に係る適格返還請求書の交付義務免除): https://www.nta.go.jp/taxes/shiraberu/zeimokubetsu/shohi/keigenzeiritsu/pdf/qa/28.pdf
 - **[NTA-QA-FULL]** 国税庁『消費税の仕入税額控除制度における適格請求書等保存方式に関するＱ＆Ａ』(令和８年５月改訂), full version: https://www.nta.go.jp/taxes/shiraberu/zeimokubetsu/shohi/keigenzeiritsu/pdf/qa/01-01.pdf
   - SHA-256 of the copy read (downloaded 2026-11-01): `d0e50ed858d7ea7d707edd9dd440878740aeb8f6c9c4994a47f2f167699d3763`
+- **[NTA-FOOD-QA]** 国税庁『飲食料品に係る２年間の消費税率引下げに関するＱ＆Ａ』(令和8年9月, revised December 2026): https://www.nta.go.jp/taxes/shiraberu/zeimokubetsu/shohi/keigenzeiritsu/pdf/0026011-135-03.pdf
+  - SHA-256 of the copy read (downloaded 2026-12-26): `164d0f76ca6521e5e39248e1bf10ff7538cc8696ec8c38060017b0625375dc3a`
