@@ -201,9 +201,10 @@ func keptHeaders(h http.Header) map[string]string {
 
 // redactSecret is the copy of a response body that may be stored. A response
 // that shows a secret once has a secret_redacted member (OneTimeSecret in the
-// contract); its copy has null in place of the secret. Every other body is
-// stored as it was sent. The check is on the body and not on the operation,
-// so a new operation cannot forget it (ADR 0022, V3).
+// contract), and the secret is in the member secret, or key for an API key;
+// its copy has null there. Every other body is stored as it was sent. The
+// check is on the body and not on the operation, so a new operation cannot
+// forget it (ADR 0022, V3).
 func redactSecret(body []byte) ([]byte, error) {
 	if !bytes.Contains(body, []byte(`"secret_redacted"`)) {
 		return body, nil
@@ -212,10 +213,16 @@ func redactSecret(body []byte) ([]byte, error) {
 	if json.Unmarshal(body, &members) != nil || members["secret_redacted"] == nil {
 		return body, nil // the text is inside a value or a nested object
 	}
-	if members["secret"] == nil {
+	found := false
+	for _, name := range []string{"secret", "key"} {
+		if members[name] != nil {
+			members[name], found = json.RawMessage("null"), true
+		}
+	}
+	if !found {
 		return nil, errors.New("the response has a secret under an unknown name")
 	}
-	members["secret"], members["secret_redacted"] = json.RawMessage("null"), json.RawMessage("true")
+	members["secret_redacted"] = json.RawMessage("true")
 	return json.Marshal(members)
 }
 

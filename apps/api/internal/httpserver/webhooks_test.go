@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -238,11 +239,15 @@ func TestRedactSecret(t *testing.T) {
 			t.Errorf("redact %s = %s, %v; want no change", body, got, err)
 		}
 	}
-	if got, err := redactSecret([]byte(`{"id":1.50,"secret":"s","secret_redacted":false}`)); err != nil ||
-		string(got) != `{"id":1.50,"secret":null,"secret_redacted":true}` {
-		t.Errorf("redact = %s, %v", got, err)
+	for _, name := range []string{"secret", "key"} {
+		got, err := redactSecret([]byte(`{"id":1.50,"` + name + `":"s","secret_redacted":false}`))
+		var body map[string]any
+		if err != nil || json.Unmarshal(got, &body) != nil || !strings.Contains(string(got), `"id":1.50`) ||
+			len(body) != 3 || body[name] != nil || body["secret_redacted"] != true {
+			t.Errorf("redact %s = %s, %v", name, got, err)
+		}
 	}
-	if got, err := redactSecret([]byte(`{"key":"s","secret_redacted":false}`)); err == nil {
+	if got, err := redactSecret([]byte(`{"token":"s","secret_redacted":false}`)); err == nil {
 		t.Errorf("a secret under another name passed: %s", got)
 	}
 }

@@ -82,6 +82,10 @@ Every error response is an RFC 9457 problem details object (`application/problem
 
 `409` · **Cannot revoke the current key.** The request tries to revoke the API key it was made with. Use another key, so the tenant does not lock itself out by mistake.
 
+### `limit_reached`
+
+`409` · **Limit reached.** The tenant has as many of these as it can have. `detail` names the limit and how to make room.
+
 ### `delivery_not_dead`
 
 `409` · **Delivery is not dead.** Only `dead` deliveries can be redelivered; this one is `pending` or `succeeded`.

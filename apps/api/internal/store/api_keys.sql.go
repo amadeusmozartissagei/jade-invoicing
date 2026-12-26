@@ -7,9 +7,79 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const countActiveAPIKeys = `-- name: CountActiveAPIKeys :one
+select count(*) from app.api_keys where revoked_at is null and (expires_at is null or expires_at > now())
+`
+
+func (q *Queries) CountActiveAPIKeys(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAPIKeys)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const getAPIKey = `-- name: GetAPIKey :one
+select id, tenant_id, name, prefix, secret_hash, expires_at, revoked_at, last_used_at, created_at, updated_at from app.api_keys where id = $1
+`
+
+func (q *Queries) GetAPIKey(ctx context.Context, id uuid.UUID) (AppApiKey, error) {
+	row := q.db.QueryRow(ctx, getAPIKey, id)
+	var i AppApiKey
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Prefix,
+		&i.SecretHash,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertAPIKey = `-- name: InsertAPIKey :one
+insert into app.api_keys (tenant_id, name, prefix, secret_hash, expires_at)
+values (app.current_tenant_id(), $1, $2, $3, $4)
+returning id, tenant_id, name, prefix, secret_hash, expires_at, revoked_at, last_used_at, created_at, updated_at
+`
+
+type InsertAPIKeyParams struct {
+	Name       string
+	Prefix     string
+	SecretHash []byte
+	ExpiresAt  *time.Time
+}
+
+func (q *Queries) InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) (AppApiKey, error) {
+	row := q.db.QueryRow(ctx, insertAPIKey,
+		arg.Name,
+		arg.Prefix,
+		arg.SecretHash,
+		arg.ExpiresAt,
+	)
+	var i AppApiKey
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Prefix,
+		&i.SecretHash,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
 
 const keyUseIsDue = `-- name: KeyUseIsDue :one
 
@@ -22,13 +92,81 @@ select exists (
 
 // FindAPIKey is hand-written in api_keys.go: sqlc cannot see the columns of a
 // function that returns a table.
-// Whether TouchAPIKey has something to write. A read asks this inside its
-// snapshot and writes after it (ADR 0019).
+// Whether TouchAPIKey has something to write. A request asks this inside its
+// transaction and writes after it (ADR 0019, ADR 0025).
 func (q *Queries) KeyUseIsDue(ctx context.Context, id uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, keyUseIsDue, id)
 	var due bool
 	err := row.Scan(&due)
 	return due, err
+}
+
+const listAPIKeys = `-- name: ListAPIKeys :many
+select id, tenant_id, name, prefix, secret_hash, expires_at, revoked_at, last_used_at, created_at, updated_at from app.api_keys
+where $1::timestamptz is null
+   or (created_at, id) < ($1::timestamptz, $2::uuid)
+order by created_at desc, id desc
+limit $3
+`
+
+type ListAPIKeysParams struct {
+	AfterCreatedAt *time.Time
+	AfterID        *uuid.UUID
+	RowLimit       int32
+}
+
+func (q *Queries) ListAPIKeys(ctx context.Context, arg ListAPIKeysParams) ([]AppApiKey, error) {
+	rows, err := q.db.Query(ctx, listAPIKeys, arg.AfterCreatedAt, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AppApiKey
+	for rows.Next() {
+		var i AppApiKey
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.Prefix,
+			&i.SecretHash,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.LastUsedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeAPIKey = `-- name: RevokeAPIKey :one
+update app.api_keys set revoked_at = now() where id = $1 and revoked_at is null
+returning id, tenant_id, name, prefix, secret_hash, expires_at, revoked_at, last_used_at, created_at, updated_at
+`
+
+func (q *Queries) RevokeAPIKey(ctx context.Context, id uuid.UUID) (AppApiKey, error) {
+	row := q.db.QueryRow(ctx, revokeAPIKey, id)
+	var i AppApiKey
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Prefix,
+		&i.SecretHash,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const touchAPIKey = `-- name: TouchAPIKey :exec
@@ -44,9 +182,8 @@ where id = (
 
 // At most one write per key per minute, so authentication does not write on
 // every request. SKIP LOCKED: if another request of the same key holds the
-// row, this one skips the touch instead of waiting for that request to end;
-// otherwise concurrent requests of one key would run one after another, and a
-// repeated Idempotency-Key would wait instead of getting 409 (ADR 0014).
+// row, or one that revokes the key, this one skips the touch instead of
+// waiting for that request to end (ADR 0014).
 func (q *Queries) TouchAPIKey(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, touchAPIKey, id)
 	return err

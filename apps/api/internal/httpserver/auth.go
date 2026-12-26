@@ -78,15 +78,19 @@ func queries(ctx context.Context) *store.Queries {
 //  2. Look the prefix up with app.find_api_key, which works before the tenant
 //     is known, and compare SHA-256(secret) with the stored hash in constant
 //     time. Unknown, wrong, expired, and revoked keys all get the same 401.
-//  3. In db.InTenantTx: read the tenant (403 if suspended), record the key's
-//     use at most once a minute, and call next with a buffered writer.
-//  4. Commit if the response is below 400, roll back otherwise, and only then
-//     send it. A failed commit becomes a 500 instead of a false success.
+//  3. In db.InTenantTx: read the tenant (403 if suspended) and call next with
+//     a buffered writer.
+//  4. Commit if the response is below 400, roll back otherwise. A failed
+//     commit becomes a 500 instead of a false success.
+//  5. After a success, record the key's use, at most once a minute, in a
+//     transaction of its own. Then send the response.
 //
 // A GET runs in db.InTenantSnapshot instead, so all its queries see one
-// state. The key's use is then recorded after it, in a transaction of its
-// own: inside the snapshot it would fail with a serialization error whenever
-// another request of the same key recorded its use first (ADR 0019).
+// state. Recording the use inside the snapshot would fail with a
+// serialization error whenever another request of the same key did it first
+// (ADR 0019). Inside the transaction of a write it would lock the key's row
+// until the request ends, and a revocation of the key would wait for it (ADR
+// 0025, K4).
 func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,9 +125,8 @@ func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.
 				return
 			}
 
-			read := r.Method == http.MethodGet || r.Method == http.MethodHead
 			inTx := db.InTenantTx
-			if read {
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				inTx = db.InTenantSnapshot
 			}
 			useIsDue := false
@@ -139,13 +142,8 @@ func authenticate(log *slog.Logger, pool *pgxpool.Pool) func(http.Handler) http.
 					problem.Write(buf, problem.New(problem.Forbidden, id, "The tenant is suspended."))
 					return errRollback
 				}
-				if read {
-					useIsDue, err = q.KeyUseIsDue(ctx, key.ID)
-				} else {
-					err = q.TouchAPIKey(ctx, key.ID)
-				}
-				if err != nil {
-					return fmt.Errorf("record key use: %w", err)
+				if useIsDue, err = q.KeyUseIsDue(ctx, key.ID); err != nil {
+					return fmt.Errorf("read key use: %w", err)
 				}
 				tr := tenantRequest{tx: tx, tenant: tenant, keyID: key.ID}
 				next.ServeHTTP(buf, r.WithContext(context.WithValue(ctx, tenantKey{}, tr)))

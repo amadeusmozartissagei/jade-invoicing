@@ -45,6 +45,9 @@ var (
 	ConflictSeriesCode   = Kind{"conflict_series_code", http.StatusConflict, "Series code already used"}
 	ConflictSeriesPrefix = Kind{"conflict_series_prefix", http.StatusConflict, "Series could repeat a number"}
 
+	CannotRevokeCurrentKey = Kind{"cannot_revoke_current_key", http.StatusConflict, "Cannot revoke the current key"}
+	LimitReached           = Kind{"limit_reached", http.StatusConflict, "Limit reached"}
+
 	InvoiceNotDraft      = Kind{"invoice_not_draft", http.StatusConflict, "Invoice is not a draft"}
 	InvoiceNotIssued     = Kind{"invoice_not_issued", http.StatusConflict, "Invoice is not issued"}
 	PreconditionFailed   = Kind{"precondition_failed", http.StatusPreconditionFailed, "Precondition failed"}
