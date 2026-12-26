@@ -407,3 +407,18 @@ Built by an agent in its own worktree with a written brief, while two others wor
 - **Results that proved nothing.** A lint run that was cut off by a time limit printed no findings, which looked like success. A test that had been made stricter failed on the unchanged code too, so the fault it "caught" did not count; the full suite showed that. Both were repeated.
 - **Interrupted once** by a usage limit. The work continued from the uncommitted files and a summary.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-26: Slice 5, the demo page (ADR 0023)
+
+Built by an agent in its own worktree with a written brief, while others worked on tax categories and payments. The brief named the goal, the limits to work out, and what the owner had rejected before ("generic"). The agent wrote the acceptance criteria and made the decisions Hamza had delegated.
+
+- **The limit without a counter** came from reading the free plan's documentation first. It offers no counter that is safe with several servers. The API's own idempotency keys already do the job.
+- **Numbers were measured, not estimated.** 44 runs of the largest kind gave the size of the files and the database rows. The arithmetic also changed the firewall rule: the first one would have let one address make five million requests a month.
+- **Looking at screenshots** in three widths and two languages found what no test did: an English sentence on a German credit note, a path cut off on a phone, and a space between Japanese sentences.
+- **Tests that found real defects.** The keyboard test found a button that lost the focus. The test without motion found a line that still moved. The test for "one yen" found that the first prices differed by two.
+- **The agent's own additions fitted in late.** It had given the bound on webhook endpoints an error code and a lock of its own. The payments slice, merged in the meantime, had a general one for each. The agent replaced its own.
+- **Mutation check.** 52 faults. Two passed at first and led to a test. For the page itself, nine faults were built in at once, each aimed at a different test. All nine tests failed, and the other three passed.
+- **Results that proved nothing.** One "12 passed" was the log of the run before. One run failed because ten browsers left no computing time for the PDF renderer. Three groups of Go tests, started side by side, took each other's queue messages. All were repeated.
+- **Interrupted** by a usage limit and by full contexts. The work continued from the commits and a summary.
+- **Not checked:** production. The setup script ran only against the local API.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.

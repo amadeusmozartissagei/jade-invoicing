@@ -163,3 +163,17 @@ _Avoid_: Resend, replay (that is a repeated request with an idempotency key)
 **Signing secret**:
 The key shared with one webhook endpoint, with which the receiver checks that an event comes from the platform.
 _Avoid_: Webhook key, token, API key
+
+## Demo
+
+**Scenario**:
+One of the four fixed invoices that a visitor of the demo page can choose, with a buyer of its own.
+_Avoid_: Example, template, use case
+
+**Run**:
+One pass through a scenario, from the draft to the recorded webhook; it is identified by its invoice.
+_Avoid_: Session, demo, trial
+
+**Slot**:
+The right to start one run on one day; each country has a fixed number of them, and a slot is used up by creating the draft.
+_Avoid_: Quota, credit, token
