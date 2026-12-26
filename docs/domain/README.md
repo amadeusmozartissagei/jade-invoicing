@@ -4,7 +4,7 @@ Rules the platform must follow, each with a primary source. These are engineerin
 
 | Note | Covers | Last checked |
 |---|---|---|
-| [japan-qualified-invoice.md](japan-qualified-invoice.md) | Japan's Qualified Invoice System: registration numbers, required items, tax rates, rounding, return and corrected invoices, retention | 2026-11-01 |
+| [japan-qualified-invoice.md](japan-qualified-invoice.md) | Japan's Qualified Invoice System: registration numbers, required items, tax rates (with food at 1% from April 2027), rounding, return and corrected invoices, retention | 2026-12-26 |
 | [germany-e-invoicing.md](germany-e-invoicing.md) | German B2B e-invoicing: E-Rechnung definition, transition timeline, XRechnung and ZUGFeRD, required items, retention | 2026-11-01 |
 | [germany-xrechnung.md](germany-xrechnung.md) | What an XRechnung needs to be valid: document types, signs, required fields, Skonto | 2026-12-26 |
 | [germany-zugferd.md](germany-zugferd.md) | How a ZUGFeRD file is built: attachment, metadata block, version 2.6 | 2026-12-26 |

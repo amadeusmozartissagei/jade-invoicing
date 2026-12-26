@@ -162,7 +162,7 @@ Each tenant gets a `default` series (empty prefix, padding 1) from a trigger whe
 | `jurisdiction`, `tax_category`, `rate` | e.g. `DE`, `S`, `19.00` |
 | `valid_from`, `valid_to` | date; `valid_to` null while current |
 
-Seeded with DE 19 and 7 [UStG-12] and JP 10 and 8 [NTA-EN]. A line's rate must be valid on the supply date, so a rate change becomes new rows, not new code. `valid_from` is the earliest supply date the platform accepts, not the date the law introduced the rate: 2023-10-01 for JP (the start of the Qualified Invoice System) and 2025-01-01 for DE (the start of the E-Rechnung transition).
+Seeded with DE 19 and 7 [UStG-12], JP 10 and 8 [NTA-EN], and JP 1 from 2027-04-01 to 2029-03-31 [NTA-FOOD-QA]. A line's rate must be valid on the supply date, so a rate change becomes new rows, not new code. A Japanese document with a supply period may use a rate that is valid on any day of it (ADR 0024). `valid_from` is the earliest supply date the platform accepts, not the date the law introduced the rate: 2023-10-01 for JP (the start of the Qualified Invoice System) and 2025-01-01 for DE (the start of the E-Rechnung transition).
 
 ### `invoices` (S, I, U, D: drafts only)
 

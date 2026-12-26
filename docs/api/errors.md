@@ -141,7 +141,7 @@ Each entry in `errors` has:
 | `out_of_range` | Outside the allowed range (for example `limit`, `padding`) |
 | `must_be_positive` | Must be greater than 0 |
 | `too_many_decimals` | More decimals than the currency allows (EUR 2, JPY 0), or than 6 for quantities and prices. Amounts are rejected, never rounded |
-| `rate_not_valid` | The tax rate is not valid for the jurisdiction on the supply date. For a Japanese credit note: the credited invoice has no line at this rate |
+| `rate_not_valid` | The tax rate is not valid for the jurisdiction on the supply date (in Japan: on no day of the supply period). For a Japanese credit note: the credited invoice has no line at this rate |
 | `not_allowed` | The field is not allowed here (for example `preceding_invoice_id` on a plain invoice, or setting a non-nullable field to `null`) |
 | `must_match_preceding` | Must equal the preceding invoice's value (for example `customer_id` of a credit note) |
 | `invalid_period` | A period's end is before its start, or a line's period is not within the document's |
