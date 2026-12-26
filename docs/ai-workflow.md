@@ -394,3 +394,16 @@ Built by an agent in its own worktree with a written brief, after slice 4 had be
 - **A result that proved nothing.** The first round "caught" every fault, because one test deletes a rate that all runs share, and three runs at the same time broke each other. The round was thrown away.
 - **Interrupted twice** by a full context and by a usage limit. The work continued from the commits and a summary.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.
+
+### 2026-12-26: Slice 7, payments, number series, and API keys (ADR 0025)
+
+Built by an agent in its own worktree with a written brief, while two others worked on tax categories and the demo. The brief listed the questions to decide, such as overpayments and the last active key; the agent answered them, wrote 17 acceptance criteria first, and made the decisions Hamza had delegated.
+
+- **A question from the brief led to a dead end in the design.** "What happens with two formats that could give the same number?" The unique index seemed to answer it. Following a failed issue step by step showed that the series would be blocked for good, so the check moved to the moment a series is created.
+- **A new operation showed a flaw in old code.** Revoking a key would have waited for the running requests of that key, because every write locked the key's row from the start. The agent changed when the use of a key is recorded, and amended the two ADRs that had decided it.
+- **An event that nobody sent.** The brief asked about invoices with nothing left to pay. They already read as paid, without an `invoice.paid` event.
+- **Tests first.** The tests of all three parts were written before the handlers. The hook that forces a race made it possible to test each lock without luck.
+- **Mutation check.** 52 mutations. Two showed rules without a test. Four did not compile at first and were rewritten and run again, not counted as caught.
+- **Results that proved nothing.** A lint run that was cut off by a time limit printed no findings, which looked like success. A test that had been made stricter failed on the unchanged code too, so the fault it "caught" did not count; the full suite showed that. Both were repeated.
+- **Interrupted once** by a usage limit. The work continued from the uncommitted files and a summary.
+- **Review.** By the same agent, on its own diff. No second pair of eyes yet.

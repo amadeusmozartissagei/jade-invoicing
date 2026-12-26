@@ -1,6 +1,6 @@
 # 0022. Send webhooks from the drain, in parallel, with a share for every tenant
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0025](0025-payments-number-series-and-api-keys.md), K1, adds a second name for the secret to V3.
 - **Date:** 2026-12-26
 - **Decided by:** The AI coding agent, under the roadmap Hamza Pratama delegated on 2026-12-26; for his later review.
 

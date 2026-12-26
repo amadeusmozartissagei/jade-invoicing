@@ -23,10 +23,11 @@ Under construction, in public. The order of work is in the [roadmap](docs/roadma
 | XRechnung for Germany | Works. Issuing refuses a domestic B2B invoice that could not become a valid one. CI runs KoSIT's validator on every document type |
 | ZUGFeRD for Germany | Works. Every German PDF carries the invoice as XML; CI runs veraPDF, Mustang, and KoSIT |
 | Webhooks | Works. Signed events with retries, secret rotation, a delivery log, and redelivery |
-| Payments, API key and number series operations | In the contract, not built yet |
+| Payments | Works. `invoice.paid` is sent once, when the payments reach the amount due |
+| Number series and API keys | Works. Two series can never give the same number, and a tenant cannot revoke its last key |
 | Live demo | Planned |
 
-The [OpenAPI contract](openapi/openapi.yaml) describes 29 operations; 22 work today.
+The [OpenAPI contract](openapi/openapi.yaml) describes 29 operations. All of them work.
 
 ## How it works
 

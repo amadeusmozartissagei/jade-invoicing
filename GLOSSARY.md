@@ -69,7 +69,7 @@ Replacing an issued invoice by issuing a corrected invoice that refers to it.
 _Avoid_: Edit, amend
 
 **Number series**:
-A tenant's sequence of document numbers with a fixed prefix, which never skips or repeats a number.
+A tenant's sequence of document numbers with a fixed prefix, which never skips a number; no two series of a tenant can give the same one.
 _Avoid_: Counter, sequence, numbering scheme
 
 ## Money and tax
@@ -111,7 +111,7 @@ Advance payments received before issue and deducted from the amount due.
 _Avoid_: Deposit, down payment
 
 **Payment**:
-Money received against an issued invoice after issue; a document is paid when its payments reach the amount due.
+Money received for an issued invoice, recorded after issue and never changed; an invoice is paid when its payments reach the amount due.
 _Avoid_: Settlement, receipt
 
 **Retention period**:

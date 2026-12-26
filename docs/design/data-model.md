@@ -123,7 +123,7 @@ One row per tenant (`tenant_id` is the PK): the seller details printed on invoic
 | `secret_hash` | bytea, SHA-256 of the secret part (check: 32 bytes) |
 | `expires_at`, `revoked_at`, `last_used_at` | timestamptz null |
 
-Key format: `jade_sk_<prefix>_<secret>`, with a random prefix and a 256-bit random secret. The secret is shown once at creation. A fast hash is enough because the secret is high-entropy random data, not a password: no one can guess it by brute force, so a slow hash such as bcrypt would only add latency to every request. `last_used_at` is updated at most once a minute per key, so authentication does not write on every request. Revocation is final: a trigger rejects clearing or moving `revoked_at`, and the prefix and hash never change.
+Key format: `jade_sk_<prefix>_<secret>`, with a random prefix and a 256-bit random secret. The secret is shown once at creation. A fast hash is enough because the secret is high-entropy random data, not a password: no one can guess it by brute force, so a slow hash such as bcrypt would only add latency to every request. `last_used_at` is updated at most once a minute per key, so authentication does not write on every request. Revocation is final: a trigger rejects clearing or moving `revoked_at`, and the prefix and hash never change. A tenant has at most 20 active keys, and creating or revoking one locks the tenant's row first, so one key always stays (ADR 0025).
 
 ### `customers` (S, I, U)
 
@@ -150,11 +150,11 @@ No hard delete through the API: a customer referenced by an issued invoice must 
 | Column | Notes |
 |---|---|
 | `code` | Unique per tenant, e.g. `default`, `credit` |
-| `prefix` | e.g. `INV-2026-` |
+| `prefix` | e.g. `INV-2026-`. Letters, digits, and `.` `_` `/` `-` (checked by the contract) |
 | `padding` | smallint, digits to pad the counter to |
 | `next_value` | bigint, starts at 1 |
 
-Each tenant gets a `default` series (empty prefix, padding 1) from a trigger when it is created. A trigger lets `next_value` move only up by one, and keeps `code`, `prefix`, and `padding` fixed, so numbers never skip and keep one format. Numbering is described [below](#invoice-numbering-d6).
+Each tenant gets a `default` series (empty prefix, padding 1) from a trigger when it is created. A trigger lets `next_value` move only up by one, and keeps `code`, `prefix`, and `padding` fixed, so numbers never skip and keep one format. A series whose numbers another series of the tenant could also give is refused when it is created: the prefixes are equal, or the longer one is the shorter one followed by digits (ADR 0025, N1). Numbering is described [below](#invoice-numbering-d6).
 
 ### `tax_rates` (S; global, written only by migrations)
 
@@ -270,11 +270,11 @@ The row is deleted in the transaction that inserts the `invoice_files` row, and 
 | Column | Notes |
 |---|---|
 | `invoice_id` | Must be an `issued` invoice or corrected invoice: not a draft, voided, or corrected document, and not a credit note |
-| `amount` | `> 0`, fits the currency |
-| `paid_on` | date |
-| `method`, `external_ref` | text, optional |
+| `amount` | `> 0`, fits the currency. The sum may exceed `amount_due` |
+| `paid_on` | date, not after today in the tenant's time zone (checked in Go) |
+| `method`, `external_ref` | text, optional. Free text, so possibly *PII*: not in logs, events, or the audit log |
 
-The invoice is paid when the sum of its payments reaches `amount_due` (D9). Recording a payment locks the invoice row first, so two concurrent payments cannot both miss the moment it becomes paid and the `invoice.paid` event is emitted once. Refunds and corrections of payments are not in phase 1.
+The invoice is paid when the sum of its payments reaches `amount_due` (D9). Recording a payment locks the invoice row first, so two concurrent payments cannot both miss the moment it becomes paid and the `invoice.paid` event is emitted once. An invoice that is issued with nothing left to pay emits it at issue. A voided invoice keeps its payments, and credit notes do not count as payments (ADR 0025). Refunds and corrections of payments are not in phase 1.
 
 ### `idempotency_keys` (S, I, U, D)
 
@@ -338,7 +338,7 @@ The signature scheme, retry schedule, and payload format are in [api.md](api.md#
 | `request_id` | Links to the API logs |
 | `details` | jsonb. **No personal data**, so an erasure never has to edit the audit log |
 
-Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, webhook endpoint changes (`webhook_endpoint.disable` by the system after a `410`), a redelivery, a failed file queued again (`invoice_file.requeue`, ADR 0019). Reads are not audited in phase 1.
+Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, number series create, webhook endpoint changes (`webhook_endpoint.disable` by the system after a `410`), a redelivery, a failed file queued again (`invoice_file.requeue`, ADR 0019). Reads are not audited in phase 1.
 
 ## Invoice lifecycle
 
@@ -380,12 +380,12 @@ The issue transaction, in order (as built in ADR 0016):
 2. Check the preceding document, completeness, and the rates; compute and write the totals and breakdown; copy the parties.
 3. `update app.number_series set next_value = next_value + 1 where id = $2 returning next_value - 1`: take the next number. The row stays locked until commit, so concurrent issues on the same series queue up here. Taking it after the computation keeps that wait short.
 4. Update the invoice to `issued` with the number.
-5. Insert the event, the webhook deliveries, the file jobs, the `pgmq` messages, and the audit entry.
+5. Insert the event (and `invoice.paid` when nothing is left to pay), the webhook deliveries, the file jobs, the `pgmq` messages, and the audit entry.
 6. Commit.
 
 If anything fails, the transaction rolls back, including the counter, so **numbers have no gaps and no duplicates**. Issues on one series are serialized for the few milliseconds of the transaction, which is far beyond what the free tier will ever carry.
 
-**Lock order:** always the invoice rows first (in ID order when there are several, as in void and correct), then the number series. Every path that takes both locks follows this order, so they cannot deadlock each other.
+**Lock order:** always the invoice rows first (in ID order when there are several, as in void and correct), then the number series. Every path that takes both locks follows this order, so they cannot deadlock each other. Creating a number series and creating or revoking an API key lock the tenant's row instead, and none of them locks an invoice.
 
 ## Tax calculation
 
