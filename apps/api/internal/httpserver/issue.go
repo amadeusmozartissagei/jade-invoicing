@@ -367,6 +367,12 @@ func issueDraft(ctx context.Context, id uuid.UUID, ifMatchTag *string, opts issu
 	if err := emitEvent(ctx, eventType, body); err != nil {
 		return issueResult{}, err
 	}
+	// With nothing left to pay, no payment will send this one (ADR 0025, P5).
+	if s, err := body.PaymentStatus.Get(); err == nil && s == api.InvoicePaymentStatusPaid {
+		if err := emitEvent(ctx, api.InvoicePaid, body); err != nil {
+			return issueResult{}, err
+		}
+	}
 	if err := requestFile(ctx, worker.KindPDF, id); err != nil {
 		return issueResult{}, err
 	}

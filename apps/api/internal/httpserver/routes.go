@@ -71,6 +71,8 @@ func registerV1(mux *http.ServeMux, cfg Config) {
 	route("POST /v1/invoices/{id}/issue", wrapper.IssueInvoice)
 	route("POST /v1/invoices/{id}/void", wrapper.VoidInvoice)
 	route("GET /v1/invoices/{id}/files", wrapper.ListInvoiceFiles)
+	route("GET /v1/invoices/{id}/payments", wrapper.ListPayments)
+	route("POST /v1/invoices/{id}/payments", wrapper.RecordPayment)
 	route("GET /v1/webhook-endpoints", wrapper.ListWebhookEndpoints)
 	route("POST /v1/webhook-endpoints", wrapper.CreateWebhookEndpoint)
 	route("GET /v1/webhook-endpoints/{id}", wrapper.GetWebhookEndpoint)
