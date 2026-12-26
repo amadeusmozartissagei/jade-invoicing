@@ -115,7 +115,7 @@ jobs:
   # ZUGFeRD (ADR 0021), and the validators reject broken ones. The tools are
   # pinned by version and digest in the script; Java is the runner's.
   pdf-validate:
-    name: PDF and ZUGFeRD validators
+    name: XRechnung, PDF, and ZUGFeRD validators
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -133,8 +133,11 @@ jobs:
       - name: Render the samples
         env:
           PDF_SAMPLE_DIR: ${{ runner.temp }}/pdf
+          XML_SAMPLE_DIR: ${{ runner.temp }}/xml
         run: |
           mkdir -p "$PDF_SAMPLE_DIR"
-          go test -count=1 -run TestWrite ./internal/invoicepdf
-      - name: Validate with veraPDF, Mustang, and KoSIT
+          go test -count=1 -run TestWrite ./internal/invoicepdf ./internal/cii ./internal/worker
+      - name: Validate the XML with KoSIT
+        run: sh scripts/validate-xml.sh "$RUNNER_TEMP/xml"
+      - name: Validate the PDFs with veraPDF, Mustang, and KoSIT
         run: sh scripts/validate-pdfs.sh "$RUNNER_TEMP/pdf"
