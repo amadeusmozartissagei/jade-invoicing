@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -496,7 +497,7 @@ func TestVoidInvoice(t *testing.T) {
 	wantFields(t, cn, map[string]any{
 		"document_type": "credit_note", "status": "issued", "number": "2", "preceding_invoice_id": id,
 		"customer_id": cust, "tax_inclusive_total": "1173.19", "tax_total": "183.29",
-		"note": "Voids invoice 1: Sent to the wrong customer", "supply_date": "2026-10-30",
+		"note": "Storno der Rechnung 1: Sent to the wrong customer", "supply_date": "2026-10-30",
 	})
 	if !reflect.DeepEqual(cn["parties"], orig["parties"]) {
 		t.Errorf("credit note parties = %v\nwant %v", cn["parties"], orig["parties"])
@@ -657,6 +658,9 @@ func TestVoidJapaneseInvoiceIsDatedOnTheDayOfTheReturn(t *testing.T) {
 				"supply_date": today(t, "Asia/Tokyo").Format(time.DateOnly), "supply_period_start": nil, "supply_period_end": nil,
 				"preceding_invoice_id": orig["id"], "tax_inclusive_total": "3240",
 			})
+			if note, start := cn["note"].(string), fmt.Sprintf("請求書番号%sの取消し：", orig["number"]); !strings.HasPrefix(note, start) {
+				t.Errorf("note = %q, want it to start with %q", note, start)
+			}
 		})
 	}
 }
