@@ -126,6 +126,48 @@ func TestBadQueryParameterIsParamError(t *testing.T) {
 	}
 }
 
+// Postgres stores every character but NUL, so NUL would be a 500 later
+// (ADR 0026, criterion 13).
+func TestNULIsNoText(t *testing.T) {
+	line := func(name string) string {
+		return `{"customer_id":"0b6c5e2e-1111-4222-8333-944455556666","lines":[{"name":"a","quantity":"2","unit_price":"1","tax_rate":"19"},{"name":"` +
+			name + `","quantity":"2","unit_price":"1","tax_rate":"19"}]}`
+	}
+	cases := []struct {
+		name, method, path, body string
+		want                     []fe
+	}{
+		{"top level", "PUT", "/seller-profile", `{"legal_name":"a\u0000b","city":"Berlin"}`, []fe{{"/legal_name", CodeInvalidValue}}},
+		{"in an array", "POST", "/invoices", line(`\u0000`), []fe{{"/lines/1/name", CodeInvalidValue}}},
+		{"next to other errors", "PUT", "/seller-profile", `{"city":"\u0000","legal_name":5}`, []fe{{"/city", CodeInvalidValue}, {"/legal_name", CodeInvalidFormat}}},
+		{"one error for each field", "PUT", "/seller-profile", `{"legal_name":"\u0000` + strings.Repeat("a", 201) + `"}`, []fe{{"/legal_name", CodeTooLong}}},
+		{"an escaped backslash is no NUL", "PUT", "/seller-profile", `{"legal_name":"a\\u0000b"}`, []fe{}},
+		{"other control characters are text", "PUT", "/seller-profile", `{"legal_name":"a\u0001\tb"}`, []fe{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := codes(check(t, c.method, "/v1"+c.path, c.path, c.body).Fields)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("errors = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestQueryParameterThatIsNoText(t *testing.T) {
+	for query, want := range map[string]int{
+		"external_ref=a%00b":           1,
+		"external_ref=%ff":             1, // not UTF-8
+		"external_ref=%E6%A0%AA":       0,
+		"external_ref=a&nonsense=%00b": 1,
+	} {
+		out := check(t, "GET", "/v1/customers?"+query, "/customers", "")
+		if len(out.Params) != want || len(out.Fields) != 0 {
+			t.Errorf("%s: outcome = %+v, want %d parameter errors", query, out, want)
+		}
+	}
+}
+
 func TestConcurrentChecks(t *testing.T) {
 	v := newValidator(t)
 	var wg sync.WaitGroup
