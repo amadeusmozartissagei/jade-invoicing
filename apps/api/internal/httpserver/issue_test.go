@@ -772,12 +772,26 @@ func TestJapaneseFoodRate(t *testing.T) {
 	wantFieldErrors(t, req, resp, map[string]string{"/lines/0/tax_rate": "rate_not_valid"})
 
 	// Germany: the last day of the period decides, as before. 19% is in the
-	// table from 1 January 2025.
-	for end, want := range map[string]int{"2025-01-31": http.StatusCreated, "2024-12-31": http.StatusUnprocessableEntity} {
+	// table from 1 January 2025. No German rate has ended yet, so 4% is a
+	// synthetic one that did.
+	s.exec(t, `insert into app.tax_rates (jurisdiction, tax_category, rate, valid_from, valid_to)
+		values ('DE', 'S', 4, '2025-01-01', '2025-06-30') on conflict do nothing`)
+	t.Cleanup(func() {
+		_, _ = s.admin.Exec(context.Background(), `delete from app.tax_rates where jurisdiction = 'DE' and rate = 4`)
+	})
+	for _, tc := range []struct {
+		start, end, rate string
+		want             int
+	}{
+		{"2024-12-01", "2024-12-31", "19", http.StatusUnprocessableEntity},
+		{"2024-12-01", "2025-01-31", "19", http.StatusCreated},
+		{"2025-06-01", "2025-06-30", "4", http.StatusCreated},
+		{"2025-06-01", "2025-07-01", "4", http.StatusUnprocessableEntity},
+	} {
 		_, resp := s.createInvoice(t, de.Key, uuid.NewString(), fmt.Sprintf(`{"customer_id":%q,`+period+
-			`,"lines":[{"name":"a","quantity":"1","unit_price":"1","tax_rate":"19"}]}`, deCust, "2024-12-01", end))
-		if resp.StatusCode != want {
-			t.Errorf("Germany, period to %s: %d, want %d", end, resp.StatusCode, want)
+			`,"lines":[{"name":"a","quantity":"1","unit_price":"1","tax_rate":%q}]}`, deCust, tc.start, tc.end, tc.rate))
+		if resp.StatusCode != tc.want {
+			t.Errorf("Germany, %s to %s at %s%%: %d, want %d", tc.start, tc.end, tc.rate, resp.StatusCode, tc.want)
 		}
 	}
 }
