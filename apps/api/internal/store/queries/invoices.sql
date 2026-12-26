@@ -124,12 +124,16 @@ group by invoice_id;
 -- name: ListInvoices :many
 -- Keyset pagination on (created_at, id), newest first (ADR 0008, A6). Ask
 -- for one row more than the page to know whether there is a next page.
-select * from app.invoices
+-- A document is restricted when its customer is erased (ADR 0026, E4).
+select * from app.invoices i
 where (sqlc.narg(status)::text is null or status = sqlc.narg(status))
   and (sqlc.narg(document_type)::text is null or document_type = sqlc.narg(document_type))
   and (sqlc.narg(customer_id)::uuid is null or customer_id = sqlc.narg(customer_id))
   and (sqlc.narg(created_after)::timestamptz is null or created_at >= sqlc.narg(created_after))
   and (sqlc.narg(created_before)::timestamptz is null or created_at < sqlc.narg(created_before))
+  and (sqlc.narg(kept_until_before)::date is null or retention_until < sqlc.narg(kept_until_before))
+  and (sqlc.narg(restricted)::boolean is null or sqlc.narg(restricted) = exists (
+         select 1 from app.customers c where c.id = i.customer_id and c.erased_at is not null))
   and (sqlc.narg(after_created_at)::timestamptz is null
        or (created_at, id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
 order by created_at desc, id desc

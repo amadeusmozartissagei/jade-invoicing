@@ -163,11 +163,11 @@ func (q *Queries) ListInvoiceFileStatuses(ctx context.Context, invoiceID uuid.UU
 }
 
 const listInvoiceFiles = `-- name: ListInvoiceFiles :many
-select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at, generator_checked_with from app.invoice_files where invoice_id = $1 order by kind
+select id, tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256, created_at, generator_checked_with from app.invoice_files where invoice_id = any(($1::text[])::uuid[]) order by invoice_id, kind
 `
 
-func (q *Queries) ListInvoiceFiles(ctx context.Context, invoiceID uuid.UUID) ([]AppInvoiceFile, error) {
-	rows, err := q.db.Query(ctx, listInvoiceFiles, invoiceID)
+func (q *Queries) ListInvoiceFiles(ctx context.Context, invoiceIds []string) ([]AppInvoiceFile, error) {
+	rows, err := q.db.Query(ctx, listInvoiceFiles, invoiceIds)
 	if err != nil {
 		return nil, err
 	}

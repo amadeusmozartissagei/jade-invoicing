@@ -414,31 +414,37 @@ func (q *Queries) ListInvoiceParties(ctx context.Context, invoiceIds []string) (
 }
 
 const listInvoices = `-- name: ListInvoices :many
-select id, tenant_id, document_type, status, customer_id, series_id, preceding_invoice_id, sequence_value, number, jurisdiction, currency, issue_date, supply_date, supply_period_start, supply_period_end, due_date, buyer_reference, order_reference, note, payment_terms, tax_rounding, line_net_total, allowance_total, charge_total, tax_exclusive_total, tax_total, tax_inclusive_total, prepaid_amount, rounding_amount, amount_due, version, retention_until, issued_at, voided_at, void_reason, corrected_at, created_at, updated_at from app.invoices
+select id, tenant_id, document_type, status, customer_id, series_id, preceding_invoice_id, sequence_value, number, jurisdiction, currency, issue_date, supply_date, supply_period_start, supply_period_end, due_date, buyer_reference, order_reference, note, payment_terms, tax_rounding, line_net_total, allowance_total, charge_total, tax_exclusive_total, tax_total, tax_inclusive_total, prepaid_amount, rounding_amount, amount_due, version, retention_until, issued_at, voided_at, void_reason, corrected_at, created_at, updated_at from app.invoices i
 where ($1::text is null or status = $1)
   and ($2::text is null or document_type = $2)
   and ($3::uuid is null or customer_id = $3)
   and ($4::timestamptz is null or created_at >= $4)
   and ($5::timestamptz is null or created_at < $5)
-  and ($6::timestamptz is null
-       or (created_at, id) < ($6::timestamptz, $7::uuid))
+  and ($6::date is null or retention_until < $6)
+  and ($7::boolean is null or $7 = exists (
+         select 1 from app.customers c where c.id = i.customer_id and c.erased_at is not null))
+  and ($8::timestamptz is null
+       or (created_at, id) < ($8::timestamptz, $9::uuid))
 order by created_at desc, id desc
-limit $8
+limit $10
 `
 
 type ListInvoicesParams struct {
-	Status         *string
-	DocumentType   *string
-	CustomerID     *uuid.UUID
-	CreatedAfter   *time.Time
-	CreatedBefore  *time.Time
-	AfterCreatedAt *time.Time
-	AfterID        *uuid.UUID
-	RowLimit       int32
+	Status          *string
+	DocumentType    *string
+	CustomerID      *uuid.UUID
+	CreatedAfter    *time.Time
+	CreatedBefore   *time.Time
+	KeptUntilBefore *time.Time
+	Restricted      *bool
+	AfterCreatedAt  *time.Time
+	AfterID         *uuid.UUID
+	RowLimit        int32
 }
 
 // Keyset pagination on (created_at, id), newest first (ADR 0008, A6). Ask
 // for one row more than the page to know whether there is a next page.
+// A document is restricted when its customer is erased (ADR 0026, E4).
 func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]AppInvoice, error) {
 	rows, err := q.db.Query(ctx, listInvoices,
 		arg.Status,
@@ -446,6 +452,8 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]A
 		arg.CustomerID,
 		arg.CreatedAfter,
 		arg.CreatedBefore,
+		arg.KeptUntilBefore,
+		arg.Restricted,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.RowLimit,

@@ -4,10 +4,12 @@
 package objstoretest
 
 import (
+	"encoding/xml"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -62,7 +64,8 @@ func fromEnv() (objstore.Config, bool) {
 	return cfg, cfg.Endpoint != "" && cfg.AccessKeyID != "" && cfg.SecretAccessKey != ""
 }
 
-// inMemory serves PUT and GET of whole objects by path. It does not check
+// inMemory serves PUT, GET, and DELETE of whole objects by path, and the list
+// of the objects below a prefix, as far as objstore asks. It does not check
 // signatures, so it proves nothing about access.
 func inMemory(t *testing.T) string {
 	type object struct {
@@ -82,7 +85,25 @@ func inMemory(t *testing.T) string {
 				return
 			}
 			objects[r.URL.Path] = object{r.Header.Get("Content-Type"), b}
+		case http.MethodDelete:
+			delete(objects, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
 		case http.MethodGet:
+			if q := r.URL.Query(); q.Get("list-type") == "2" {
+				type content struct{ Key string }
+				var list struct {
+					XMLName  xml.Name `xml:"ListBucketResult"`
+					Contents []content
+				}
+				bucket := strings.TrimSuffix(r.URL.Path, "/") + "/"
+				for path := range objects {
+					if strings.HasPrefix(path, bucket+q.Get("prefix")) {
+						list.Contents = append(list.Contents, content{strings.TrimPrefix(path, bucket)})
+					}
+				}
+				_ = xml.NewEncoder(w).Encode(list)
+				return
+			}
 			o, ok := objects[r.URL.Path]
 			if !ok {
 				http.NotFound(w, r)

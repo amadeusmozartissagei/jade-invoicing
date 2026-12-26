@@ -54,11 +54,11 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (A
 }
 
 const listPayments = `-- name: ListPayments :many
-select id, tenant_id, invoice_id, amount, paid_on, method, external_ref, created_at from app.payments where invoice_id = $1 order by created_at, id
+select id, tenant_id, invoice_id, amount, paid_on, method, external_ref, created_at from app.payments where invoice_id = any(($1::text[])::uuid[]) order by invoice_id, created_at, id
 `
 
-func (q *Queries) ListPayments(ctx context.Context, invoiceID uuid.UUID) ([]AppPayment, error) {
-	rows, err := q.db.Query(ctx, listPayments, invoiceID)
+func (q *Queries) ListPayments(ctx context.Context, invoiceIds []string) ([]AppPayment, error) {
+	rows, err := q.db.Query(ctx, listPayments, invoiceIds)
 	if err != nil {
 		return nil, err
 	}

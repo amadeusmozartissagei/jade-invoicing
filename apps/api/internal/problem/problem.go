@@ -56,6 +56,8 @@ var (
 	CreditExceedsInvoice = Kind{"credit_exceeds_invoice", http.StatusConflict, "Credit exceeds invoice"}
 	CorrectionNotAllowed = Kind{"correction_not_allowed", http.StatusConflict, "Correction not allowed"}
 	PaymentNotAllowed    = Kind{"payment_not_allowed", http.StatusConflict, "Payment not allowed"}
+	RetentionNotOver     = Kind{"retention_not_over", http.StatusConflict, "Retention period is not over"}
+	DocumentReferenced   = Kind{"document_referenced", http.StatusConflict, "Another document refers to this one"}
 
 	DeliveryNotDead     = Kind{"delivery_not_dead", http.StatusConflict, "Delivery is not dead"}
 	EndpointDisabled    = Kind{"endpoint_disabled", http.StatusConflict, "Endpoint is disabled"}

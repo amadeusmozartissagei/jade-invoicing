@@ -8,4 +8,4 @@ values (app.current_tenant_id(), @invoice_id, @amount, @paid_on, @method, @exter
 returning *;
 
 -- name: ListPayments :many
-select * from app.payments where invoice_id = @invoice_id order by created_at, id;
+select * from app.payments where invoice_id = any((@invoice_ids::text[])::uuid[]) order by invoice_id, created_at, id;

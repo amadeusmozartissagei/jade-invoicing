@@ -177,8 +177,10 @@ func (h *handlers) CreateInvoice(ctx context.Context, req api.CreateInvoiceReque
 		errs.add("/customer_id", codeRequired, "An invoice needs a customer.")
 	}
 	if d.CustomerID != uuid.Nil {
-		c, err := q.GetCustomer(ctx, d.CustomerID)
+		c, err := q.GetCustomerForDraft(ctx, d.CustomerID)
 		switch {
+		case errors.Is(err, pgx.ErrNoRows) && preceding != nil:
+			errs.add("/preceding_invoice_id", codeInvalidValue, "The customer of that invoice was erased, so the invoice can only be voided.")
 		case errors.Is(err, pgx.ErrNoRows):
 			errs.add("/customer_id", codeInvalidValue, "No such customer.")
 		case err != nil:
@@ -332,7 +334,7 @@ func (h *handlers) PatchInvoice(ctx context.Context, req api.PatchInvoiceRequest
 	if slices.Contains(changed, "customer_id") {
 		if inv.PrecedingInvoiceID != nil {
 			errs.add("/customer_id", codeMustMatchPreceding, "A credit note or corrected invoice is for the preceding invoice's customer.")
-		} else if _, err := q.GetCustomer(ctx, d.CustomerID); errors.Is(err, pgx.ErrNoRows) {
+		} else if _, err := q.GetCustomerForDraft(ctx, d.CustomerID); errors.Is(err, pgx.ErrNoRows) {
 			errs.add("/customer_id", codeInvalidValue, "No such customer.")
 		} else if err != nil {
 			return nil, fmt.Errorf("read customer: %w", err)
@@ -452,7 +454,18 @@ func (h *handlers) ListInvoices(ctx context.Context, req api.ListInvoicesRequest
 		CustomerID:    pr.CustomerId,
 		CreatedAfter:  pr.CreatedAfter,
 		CreatedBefore: pr.CreatedBefore,
+		Restricted:    pr.Restricted,
 		RowLimit:      int32(limit + 1), //nolint:gosec // at most 101
+	}
+	if pr.RetentionEnded != nil && *pr.RetentionEnded {
+		today, err := tenantToday(tenantFrom(ctx).tenant)
+		if err != nil {
+			return nil, err
+		}
+		params.KeptUntilBefore = &today
+	} else if pr.Restricted == nil {
+		no := false
+		params.Restricted = &no
 	}
 	filter := invoiceFilter(pr)
 	if pr.Cursor != nil {
@@ -926,16 +939,17 @@ func loadInvoice(ctx context.Context, inv store.AppInvoice) (api.Invoice, error)
 	return out[0], nil
 }
 
-// loadInvoices reads the lines, breakdowns, parties, and payment sums of
-// invs in four queries, whatever the page size, and builds the responses.
+// loadInvoices reads the lines, breakdowns, parties, payment sums, and
+// erased customers of invs in five queries, whatever the page size, and
+// builds the responses.
 func loadInvoices(ctx context.Context, invs []store.AppInvoice) ([]api.Invoice, error) {
 	if len(invs) == 0 {
 		return []api.Invoice{}, nil
 	}
 	q := queries(ctx)
-	ids := make([]string, len(invs))
+	ids, customers := make([]string, len(invs)), make([]string, len(invs))
 	for i, inv := range invs {
-		ids[i] = inv.ID.String()
+		ids[i], customers[i] = inv.ID.String(), inv.CustomerID.String()
 	}
 	lines, err := q.ListInvoiceLines(ctx, ids)
 	if err != nil {
@@ -953,11 +967,20 @@ func loadInvoices(ctx context.Context, invs []store.AppInvoice) ([]api.Invoice, 
 	if err != nil {
 		return nil, fmt.Errorf("sum payments: %w", err)
 	}
+	erasures, err := q.ListErasures(ctx, customers)
+	if err != nil {
+		return nil, fmt.Errorf("read erased customers: %w", err)
+	}
+	erasedAt := make(map[uuid.UUID]*time.Time, len(erasures))
+	for _, e := range erasures {
+		erasedAt[e.ID] = e.ErasedAt
+	}
 
 	byInvoice := make(map[uuid.UUID]*api.Invoice, len(invs))
 	out := make([]api.Invoice, len(invs))
 	for i, inv := range invs {
 		out[i] = invoiceBody(inv)
+		out[i].RestrictedAt = timeOrNull(erasedAt[inv.CustomerID])
 		byInvoice[inv.ID] = &out[i]
 	}
 	minorOf := func(id uuid.UUID) int32 {
@@ -1112,6 +1135,12 @@ func invoiceFilter(p api.ListInvoicesParams) string {
 	}
 	if p.CreatedBefore != nil {
 		parts = append(parts, "created_before="+p.CreatedBefore.UTC().Format(time.RFC3339Nano))
+	}
+	if p.Restricted != nil {
+		parts = append(parts, "restricted="+strconv.FormatBool(*p.Restricted))
+	}
+	if p.RetentionEnded != nil {
+		parts = append(parts, "retention_ended="+strconv.FormatBool(*p.RetentionEnded))
 	}
 	return listFilter("invoices", parts...)
 }

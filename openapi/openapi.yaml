@@ -380,6 +380,74 @@ paths:
         '422': {$ref: '#/components/responses/UnprocessableContent'}
         '500': {$ref: '#/components/responses/InternalError'}
 
+  /customers/{id}/erase:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Customers]
+      operationId: eraseCustomer
+      summary: Erase a customer's data
+      description: |
+        Deletes everything about the customer that no law makes the tenant keep: its details and its drafts.
+        This cannot be undone. Afterwards the customer answers `404` (ADR 0026).
+
+        Issued documents stay as they are until their retention period is over, but restricted: they have
+        `restricted_at`, are in no list without `restricted=true`, and nothing new can refer to them. They can
+        still be read by ID, paid, and voided. An invoice that is not paid yet does not stop the erasure;
+        `open_documents` counts them.
+
+        Safe to repeat, also with another `Idempotency-Key`: the answer has the current state.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: What was deleted and what is kept
+          headers:
+            Request-Id: {$ref: '#/components/headers/RequestId'}
+            Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerErasure'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /customers/{id}/export:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Customers]
+      operationId: exportCustomer
+      summary: Export a customer's data
+      description: |
+        Everything this API holds about one customer: its details, and every document with its lines, parties,
+        payments, and files, newest first. For a request for access or for a copy of the data (Art. 15 and 20
+        GDPR). It also works for an erased customer, whose issued documents are kept (ADR 0026).
+
+        Check the export before passing it on: a document can also name other people, such as a contact person.
+
+        One answer has up to 100 documents and fewer when they are large; `next_cursor` continues. The links to
+        the files work for a few minutes.
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: The customer's data
+          headers:
+            Request-Id: {$ref: '#/components/headers/RequestId'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CustomerExport'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
   /invoices:
     get:
       tags: [Invoices]
@@ -388,6 +456,9 @@ paths:
       description: |
         For browsing, not for syncing: a row whose transaction commits late can be missed while paging.
         Use webhooks to keep a copy in sync.
+
+        Documents of erased customers are left out, unless `restricted` or `retention_ended` asks for them
+        (ADR 0026).
       parameters:
         - name: status
           in: query
@@ -406,6 +477,18 @@ paths:
           in: query
           description: Exclusive upper bound on `created_at`
           schema: {type: string, format: date-time}
+        - name: restricted
+          in: query
+          description: |
+            `true`: only documents of erased customers. `false`: only the others, which is the default without
+            `retention_ended=true`.
+          schema: {type: boolean}
+        - name: retention_ended
+          in: query
+          description: |
+            `true`: only issued documents whose `retention_until` has passed, also those of erased customers. The
+            tenant decides whether to erase them.
+          schema: {type: boolean}
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -638,6 +721,55 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/VoidResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/ContentTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '422': {$ref: '#/components/responses/UnprocessableContent'}
+        '500': {$ref: '#/components/responses/InternalError'}
+
+  /invoices/{id}/erase:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Invoices]
+      operationId: eraseInvoice
+      summary: Erase a document whose retention period is over
+      description: |
+        Deletes an issued document with its files and payments. This cannot be undone. Nothing is ever deleted
+        without this call (ADR 0026).
+
+        `retention_until` is the earliest date, not always the last one. Before the call, the tenant checks that
+        no duty to keep the document is left, and says so with `no_duty_to_keep`:
+
+        - Germany: the period does not end while a tax assessment for which the document matters is still open
+          (§ 147 Abs. 3 AO).
+        - Japan: books of a business year with a loss are kept for ten years, not seven.
+
+        `409 retention_not_over`: the date has not passed, or the document is a draft, which `DELETE` removes.
+        `409 document_referenced`: a credit note or corrected invoice still refers to this document; erase that
+        one first.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvoiceErase'}
+            example:
+              no_duty_to_keep: true
+      responses:
+        '200':
+          description: The document is erased
+          headers:
+            Request-Id: {$ref: '#/components/headers/RequestId'}
+            Idempotent-Replayed: {$ref: '#/components/headers/IdempotentReplayed'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InvoiceErasure'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -1518,6 +1650,52 @@ components:
           items: {$ref: '#/components/schemas/Customer'}
         next_cursor: {$ref: '#/components/schemas/NextCursor'}
 
+    CustomerErasure:
+      type: object
+      additionalProperties: false
+      required: [customer_id, erased_at, deleted_drafts, kept_documents, open_documents, kept_until]
+      properties:
+        customer_id: {type: string, format: uuid}
+        erased_at:
+          type: string
+          format: date-time
+          description: When the customer was erased; a repeated request does not change it
+        deleted_drafts: {type: integer, minimum: 0, description: Drafts that this request deleted}
+        kept_documents: {type: integer, minimum: 0, description: 'Issued documents that are kept, restricted'}
+        open_documents: {type: integer, minimum: 0, description: 'Of the kept documents, issued invoices that are not fully paid'}
+        kept_until:
+          type: [string, 'null']
+          format: date
+          description: The latest `retention_until` of the kept documents; null when there are none
+    CustomerExport:
+      type: object
+      additionalProperties: false
+      required: [customer_id, erased_at, customer, documents, next_cursor]
+      properties:
+        customer_id: {type: string, format: uuid}
+        erased_at: {type: [string, 'null'], format: date-time}
+        customer:
+          description: The customer's details; null once erased
+          oneOf:
+            - {$ref: '#/components/schemas/Customer'}
+            - {type: 'null'}
+        documents:
+          type: array
+          items: {$ref: '#/components/schemas/ExportedDocument'}
+        next_cursor: {$ref: '#/components/schemas/NextCursor'}
+    ExportedDocument:
+      type: object
+      additionalProperties: false
+      required: [invoice, payments, files]
+      properties:
+        invoice: {$ref: '#/components/schemas/Invoice'}
+        payments:
+          type: array
+          items: {$ref: '#/components/schemas/Payment'}
+        files:
+          type: array
+          items: {$ref: '#/components/schemas/InvoiceFile'}
+
     # ---------- invoices ----------
     InvoiceLineInput:
       type: object
@@ -1709,6 +1887,7 @@ components:
         - tax_breakdown
         - parties
         - retention_until
+        - restricted_at
         - issued_at
         - voided_at
         - void_reason
@@ -1785,7 +1964,13 @@ components:
         retention_until:
           type: [string, 'null']
           format: date
-          description: Earliest date the document may be deleted under the jurisdiction's retention rule
+          description: Last day the document must be kept under the jurisdiction's retention rule; the duty can last longer (ADR 0026)
+        restricted_at:
+          type: [string, 'null']
+          format: date-time
+          description: |
+            When the customer was erased. The document is kept because tax law asks for it, and must not be used for
+            anything else (ADR 0026). Null for all other documents.
         issued_at: {type: [string, 'null'], format: date-time}
         voided_at: {type: [string, 'null'], format: date-time}
         void_reason: {type: [string, 'null']}
@@ -1801,6 +1986,22 @@ components:
           type: array
           items: {$ref: '#/components/schemas/Invoice'}
         next_cursor: {$ref: '#/components/schemas/NextCursor'}
+    InvoiceErase:
+      type: object
+      additionalProperties: false
+      required: [no_duty_to_keep]
+      properties:
+        no_duty_to_keep:
+          type: boolean
+          const: true
+          description: The tenant has checked that no law makes it keep the document any longer
+    InvoiceErasure:
+      type: object
+      additionalProperties: false
+      required: [invoice_id, erased_at]
+      properties:
+        invoice_id: {type: string, format: uuid}
+        erased_at: {type: string, format: date-time}
     VoidRequest:
       type: object
       additionalProperties: false

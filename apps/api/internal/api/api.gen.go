@@ -226,6 +226,21 @@ func (e InvoiceTaxRounding) Valid() bool {
 	}
 }
 
+// Defines values for InvoiceEraseNoDutyToKeep.
+const (
+	True InvoiceEraseNoDutyToKeep = true
+)
+
+// Valid indicates whether the value is a known member of the InvoiceEraseNoDutyToKeep enum.
+func (e InvoiceEraseNoDutyToKeep) Valid() bool {
+	switch e {
+	case True:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvoiceFileKind.
 const (
 	Pdf              InvoiceFileKind = "pdf"
@@ -593,6 +608,38 @@ type CustomerCreate struct {
 // CustomerCreateKind defines model for CustomerCreate.Kind.
 type CustomerCreateKind string
 
+// CustomerErasure defines model for CustomerErasure.
+type CustomerErasure struct {
+	CustomerId openapi_types.UUID `json:"customer_id"`
+
+	// DeletedDrafts Drafts that this request deleted
+	DeletedDrafts int `json:"deleted_drafts"`
+
+	// ErasedAt When the customer was erased; a repeated request does not change it
+	ErasedAt time.Time `json:"erased_at"`
+
+	// KeptDocuments Issued documents that are kept, restricted
+	KeptDocuments int `json:"kept_documents"`
+
+	// KeptUntil The latest `retention_until` of the kept documents; null when there are none
+	KeptUntil nullable.Nullable[openapi_types.Date] `json:"kept_until"`
+
+	// OpenDocuments Of the kept documents, issued invoices that are not fully paid
+	OpenDocuments int `json:"open_documents"`
+}
+
+// CustomerExport defines model for CustomerExport.
+type CustomerExport struct {
+	// Customer The customer's details; null once erased
+	Customer   nullable.Nullable[Customer]  `json:"customer"`
+	CustomerId openapi_types.UUID           `json:"customer_id"`
+	Documents  []ExportedDocument           `json:"documents"`
+	ErasedAt   nullable.Nullable[time.Time] `json:"erased_at"`
+
+	// NextCursor Cursor for the next page, or null on the last page
+	NextCursor nullable.Nullable[NextCursor] `json:"next_cursor"`
+}
+
 // CustomerFields defines model for CustomerFields.
 type CustomerFields struct {
 	// AddressLine1 BT-50
@@ -725,6 +772,13 @@ type EventInvoiceObject string
 // EventType defines model for EventType.
 type EventType string
 
+// ExportedDocument defines model for ExportedDocument.
+type ExportedDocument struct {
+	Files    []InvoiceFile `json:"files"`
+	Invoice  Invoice       `json:"invoice"`
+	Payments []Payment     `json:"payments"`
+}
+
 // FieldError defines model for FieldError.
 type FieldError struct {
 	// Code Examples: must_be_positive
@@ -803,7 +857,11 @@ type Invoice struct {
 	// Examples: 1190.00, 11900
 	PrepaidAmount Amount `json:"prepaid_amount"`
 
-	// RetentionUntil Earliest date the document may be deleted under the jurisdiction's retention rule
+	// RestrictedAt When the customer was erased. The document is kept because tax law asks for it, and must not be used for
+	// anything else (ADR 0026). Null for all other documents.
+	RestrictedAt nullable.Nullable[time.Time] `json:"restricted_at"`
+
+	// RetentionUntil Last day the document must be kept under the jurisdiction's retention rule; the duty can last longer (ADR 0026)
 	RetentionUntil nullable.Nullable[openapi_types.Date] `json:"retention_until"`
 
 	// RoundingAmount BT-114; always 0 in phase 1
@@ -927,6 +985,21 @@ type InvoiceEditableFields struct {
 
 	// SupplyPeriodStart BT-73
 	SupplyPeriodStart nullable.Nullable[openapi_types.Date] `json:"supply_period_start,omitempty"`
+}
+
+// InvoiceErase defines model for InvoiceErase.
+type InvoiceErase struct {
+	// NoDutyToKeep The tenant has checked that no law makes it keep the document any longer
+	NoDutyToKeep InvoiceEraseNoDutyToKeep `json:"no_duty_to_keep"`
+}
+
+// InvoiceEraseNoDutyToKeep The tenant has checked that no law makes it keep the document any longer
+type InvoiceEraseNoDutyToKeep bool
+
+// InvoiceErasure defines model for InvoiceErasure.
+type InvoiceErasure struct {
+	ErasedAt  time.Time          `json:"erased_at"`
+	InvoiceId openapi_types.UUID `json:"invoice_id"`
 }
 
 // InvoiceFile defines model for InvoiceFile.
@@ -1618,6 +1691,21 @@ type CreateCustomerParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// EraseCustomerParams defines parameters for EraseCustomer.
+type EraseCustomerParams struct {
+	// IdempotencyKey Unique per operation, scoped to the tenant; a UUID v4 is recommended. Send it as a quoted string, as
+	// the IETF draft specifies (`Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"`); an unquoted value
+	// is also accepted. 1 to 255 printable ASCII characters inside the quotes. Valid for 24 hours. A repeat
+	// must send the same method, path, and body bytes.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ExportCustomerParams defines parameters for ExportCustomer.
+type ExportCustomerParams struct {
+	// Cursor The `next_cursor` of the previous page, used with the same filters. Opaque.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // ListInvoicesParams defines parameters for ListInvoices.
 type ListInvoicesParams struct {
 	Status       *InvoiceStatus      `form:"status,omitempty" json:"status,omitempty"`
@@ -1629,6 +1717,14 @@ type ListInvoicesParams struct {
 
 	// CreatedBefore Exclusive upper bound on `created_at`
 	CreatedBefore *time.Time `form:"created_before,omitempty" json:"created_before,omitempty"`
+
+	// Restricted `true`: only documents of erased customers. `false`: only the others, which is the default without
+	// `retention_ended=true`.
+	Restricted *bool `form:"restricted,omitempty" json:"restricted,omitempty"`
+
+	// RetentionEnded `true`: only issued documents whose `retention_until` has passed, also those of erased customers. The
+	// tenant decides whether to erase them.
+	RetentionEnded *bool `form:"retention_ended,omitempty" json:"retention_ended,omitempty"`
 
 	// Cursor The `next_cursor` of the previous page, used with the same filters. Opaque.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -1654,6 +1750,15 @@ type DeleteInvoiceParams struct {
 type PatchInvoiceParams struct {
 	// IfMatch The draft's current `ETag`. Missing gives `428`, stale gives `412`.
 	IfMatch IfMatch `json:"If-Match"`
+}
+
+// EraseInvoiceParams defines parameters for EraseInvoice.
+type EraseInvoiceParams struct {
+	// IdempotencyKey Unique per operation, scoped to the tenant; a UUID v4 is recommended. Send it as a quoted string, as
+	// the IETF draft specifies (`Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"`); an unquoted value
+	// is also accepted. 1 to 255 printable ASCII characters inside the quotes. Valid for 24 hours. A repeat
+	// must send the same method, path, and body bytes.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // IssueInvoiceParams defines parameters for IssueInvoice.
@@ -1765,6 +1870,9 @@ type CreateInvoiceJSONRequestBody = InvoiceCreate
 // PatchInvoiceApplicationMergePatchPlusJSONRequestBody defines body for PatchInvoice for application/merge-patch+json ContentType.
 type PatchInvoiceApplicationMergePatchPlusJSONRequestBody = InvoicePatch
 
+// EraseInvoiceJSONRequestBody defines body for EraseInvoice for application/json ContentType.
+type EraseInvoiceJSONRequestBody = InvoiceErase
+
 // RecordPaymentJSONRequestBody defines body for RecordPayment for application/json ContentType.
 type RecordPaymentJSONRequestBody = PaymentCreate
 
@@ -1809,6 +1917,12 @@ type ServerInterface interface {
 	// PatchCustomer Update a customer
 	// (PATCH /customers/{id})
 	PatchCustomer(w http.ResponseWriter, r *http.Request, id Id)
+	// EraseCustomer Erase a customer's data
+	// (POST /customers/{id}/erase)
+	EraseCustomer(w http.ResponseWriter, r *http.Request, id Id, params EraseCustomerParams)
+	// ExportCustomer Export a customer's data
+	// (GET /customers/{id}/export)
+	ExportCustomer(w http.ResponseWriter, r *http.Request, id Id, params ExportCustomerParams)
 	// ListInvoices List invoices, credit notes, and corrected invoices
 	// (GET /invoices)
 	ListInvoices(w http.ResponseWriter, r *http.Request, params ListInvoicesParams)
@@ -1824,6 +1938,9 @@ type ServerInterface interface {
 	// PatchInvoice Edit a draft
 	// (PATCH /invoices/{id})
 	PatchInvoice(w http.ResponseWriter, r *http.Request, id Id, params PatchInvoiceParams)
+	// EraseInvoice Erase a document whose retention period is over
+	// (POST /invoices/{id}/erase)
+	EraseInvoice(w http.ResponseWriter, r *http.Request, id Id, params EraseInvoiceParams)
 	// ListInvoiceFiles List an invoice's files with download URLs
 	// (GET /invoices/{id}/files)
 	ListInvoiceFiles(w http.ResponseWriter, r *http.Request, id Id)
@@ -2187,6 +2304,102 @@ func (siw *ServerInterfaceWrapper) PatchCustomer(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// EraseCustomer operation middleware
+func (siw *ServerInterfaceWrapper) EraseCustomer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params EraseCustomerParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EraseCustomer(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportCustomer operation middleware
+func (siw *ServerInterfaceWrapper) ExportCustomer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ExportCustomerParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportCustomer(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListInvoices operation middleware
 func (siw *ServerInterfaceWrapper) ListInvoices(w http.ResponseWriter, r *http.Request) {
 
@@ -2257,6 +2470,32 @@ func (siw *ServerInterfaceWrapper) ListInvoices(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "created_before"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "created_before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "restricted" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "restricted", r.URL.Query(), &params.Restricted, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "restricted"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "restricted", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "retention_ended" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "retention_ended", r.URL.Query(), &params.RetentionEnded, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "retention_ended"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "retention_ended", Err: err})
 		}
 		return
 	}
@@ -2468,6 +2707,60 @@ func (siw *ServerInterfaceWrapper) PatchInvoice(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PatchInvoice(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EraseInvoice operation middleware
+func (siw *ServerInterfaceWrapper) EraseInvoice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params EraseInvoiceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EraseInvoice(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3262,6 +3555,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/customers", wrapper.CreateCustomer)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/customers/{id}", wrapper.GetCustomer)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/customers/{id}", wrapper.PatchCustomer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/customers/{id}/erase", wrapper.EraseCustomer)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/customers/{id}/export", wrapper.ExportCustomer)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/invoices", wrapper.ListInvoices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices", wrapper.CreateInvoice)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/invoices/{id}", wrapper.DeleteInvoice)
@@ -3269,6 +3564,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/invoices/{id}", wrapper.PatchInvoice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices/{id}/issue", wrapper.IssueInvoice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices/{id}/void", wrapper.VoidInvoice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices/{id}/erase", wrapper.EraseInvoice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/invoices/{id}/files", wrapper.ListInvoiceFiles)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/invoices/{id}/payments", wrapper.ListPayments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invoices/{id}/payments", wrapper.RecordPayment)
@@ -4636,6 +4932,313 @@ func (response PatchCustomer500ApplicationProblemPlusJSONResponse) VisitPatchCus
 	return err
 }
 
+type EraseCustomerRequestObject struct {
+	Id     Id `json:"id"`
+	Params EraseCustomerParams
+}
+
+type EraseCustomerResponseObject interface {
+	VisitEraseCustomerResponse(w http.ResponseWriter) error
+}
+
+type EraseCustomer200ResponseHeaders struct {
+	IdempotentReplayed *string
+	RequestId          *string
+}
+
+type EraseCustomer200JSONResponse struct {
+	Body    CustomerErasure
+	Headers EraseCustomer200ResponseHeaders
+}
+
+func (response EraseCustomer200JSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.IdempotentReplayed != nil {
+		w.Header().Set("Idempotent-Replayed", fmt.Sprint(*response.Headers.IdempotentReplayed))
+	}
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer400ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer401ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer403ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer404ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer409ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableContentApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer422ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseCustomer500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response EraseCustomer500ApplicationProblemPlusJSONResponse) VisitEraseCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCustomerRequestObject struct {
+	Id     Id `json:"id"`
+	Params ExportCustomerParams
+}
+
+type ExportCustomerResponseObject interface {
+	VisitExportCustomerResponse(w http.ResponseWriter) error
+}
+
+type ExportCustomer200ResponseHeaders struct {
+	RequestId *string
+}
+
+type ExportCustomer200JSONResponse struct {
+	Body    CustomerExport
+	Headers ExportCustomer200ResponseHeaders
+}
+
+func (response ExportCustomer200JSONResponse) VisitExportCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCustomer400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ExportCustomer400ApplicationProblemPlusJSONResponse) VisitExportCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCustomer401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ExportCustomer401ApplicationProblemPlusJSONResponse) VisitExportCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCustomer403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ExportCustomer403ApplicationProblemPlusJSONResponse) VisitExportCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCustomer404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ExportCustomer404ApplicationProblemPlusJSONResponse) VisitExportCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportCustomer500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response ExportCustomer500ApplicationProblemPlusJSONResponse) VisitExportCustomerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListInvoicesRequestObject struct {
 	Params ListInvoicesParams
 }
@@ -5506,6 +6109,221 @@ type PatchInvoice500ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PatchInvoice500ApplicationProblemPlusJSONResponse) VisitPatchInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoiceRequestObject struct {
+	Id     Id `json:"id"`
+	Params EraseInvoiceParams
+	Body   *EraseInvoiceJSONRequestBody
+}
+
+type EraseInvoiceResponseObject interface {
+	VisitEraseInvoiceResponse(w http.ResponseWriter) error
+}
+
+type EraseInvoice200ResponseHeaders struct {
+	IdempotentReplayed *string
+	RequestId          *string
+}
+
+type EraseInvoice200JSONResponse struct {
+	Body    InvoiceErasure
+	Headers EraseInvoice200ResponseHeaders
+}
+
+func (response EraseInvoice200JSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.IdempotentReplayed != nil {
+		w.Header().Set("Idempotent-Replayed", fmt.Sprint(*response.Headers.IdempotentReplayed))
+	}
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice400ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice401ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	if response.Headers.WWWAuthenticate != nil {
+		w.Header().Set("WWW-Authenticate", fmt.Sprint(*response.Headers.WWWAuthenticate))
+	}
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice403ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice404ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice409ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice413ApplicationProblemPlusJSONResponse struct {
+	ContentTooLargeApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice413ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice415ApplicationProblemPlusJSONResponse struct {
+	UnsupportedMediaTypeApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice415ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(415)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableContentApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice422ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EraseInvoice500ApplicationProblemPlusJSONResponse struct {
+	InternalErrorApplicationProblemPlusJSONResponse
+}
+
+func (response EraseInvoice500ApplicationProblemPlusJSONResponse) VisitEraseInvoiceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -8224,6 +9042,12 @@ type StrictServerInterface interface {
 	// PatchCustomer Update a customer
 	// (PATCH /customers/{id})
 	PatchCustomer(ctx context.Context, request PatchCustomerRequestObject) (PatchCustomerResponseObject, error)
+	// EraseCustomer Erase a customer's data
+	// (POST /customers/{id}/erase)
+	EraseCustomer(ctx context.Context, request EraseCustomerRequestObject) (EraseCustomerResponseObject, error)
+	// ExportCustomer Export a customer's data
+	// (GET /customers/{id}/export)
+	ExportCustomer(ctx context.Context, request ExportCustomerRequestObject) (ExportCustomerResponseObject, error)
 	// ListInvoices List invoices, credit notes, and corrected invoices
 	// (GET /invoices)
 	ListInvoices(ctx context.Context, request ListInvoicesRequestObject) (ListInvoicesResponseObject, error)
@@ -8239,6 +9063,9 @@ type StrictServerInterface interface {
 	// PatchInvoice Edit a draft
 	// (PATCH /invoices/{id})
 	PatchInvoice(ctx context.Context, request PatchInvoiceRequestObject) (PatchInvoiceResponseObject, error)
+	// EraseInvoice Erase a document whose retention period is over
+	// (POST /invoices/{id}/erase)
+	EraseInvoice(ctx context.Context, request EraseInvoiceRequestObject) (EraseInvoiceResponseObject, error)
 	// ListInvoiceFiles List an invoice's files with download URLs
 	// (GET /invoices/{id}/files)
 	ListInvoiceFiles(ctx context.Context, request ListInvoiceFilesRequestObject) (ListInvoiceFilesResponseObject, error)
@@ -8535,6 +9362,60 @@ func (sh *strictHandler) PatchCustomer(w http.ResponseWriter, r *http.Request, i
 	}
 }
 
+// EraseCustomer operation middleware
+func (sh *strictHandler) EraseCustomer(w http.ResponseWriter, r *http.Request, id Id, params EraseCustomerParams) {
+	var request EraseCustomerRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EraseCustomer(ctx, request.(EraseCustomerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EraseCustomer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EraseCustomerResponseObject); ok {
+		if err := validResponse.VisitEraseCustomerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExportCustomer operation middleware
+func (sh *strictHandler) ExportCustomer(w http.ResponseWriter, r *http.Request, id Id, params ExportCustomerParams) {
+	var request ExportCustomerRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ExportCustomer(ctx, request.(ExportCustomerRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExportCustomer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExportCustomerResponseObject); ok {
+		if err := validResponse.VisitExportCustomerResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListInvoices operation middleware
 func (sh *strictHandler) ListInvoices(w http.ResponseWriter, r *http.Request, params ListInvoicesParams) {
 	var request ListInvoicesRequestObject
@@ -8674,6 +9555,40 @@ func (sh *strictHandler) PatchInvoice(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PatchInvoiceResponseObject); ok {
 		if err := validResponse.VisitPatchInvoiceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EraseInvoice operation middleware
+func (sh *strictHandler) EraseInvoice(w http.ResponseWriter, r *http.Request, id Id, params EraseInvoiceParams) {
+	var request EraseInvoiceRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body EraseInvoiceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EraseInvoice(ctx, request.(EraseInvoiceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EraseInvoice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EraseInvoiceResponseObject); ok {
+		if err := validResponse.VisitEraseInvoiceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

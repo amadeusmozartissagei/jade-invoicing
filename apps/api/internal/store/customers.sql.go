@@ -27,7 +27,7 @@ insert into app.customers (
   $14, $15,
   $16, $17, $18, $19
 )
-returning id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at
+returning id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at, erased_at
 `
 
 type CreateCustomerParams struct {
@@ -52,8 +52,8 @@ type CreateCustomerParams struct {
 	Email                 *string
 }
 
-// Customers (docs/design/data-model.md, "customers"). No delete: erasure
-// comes in phase 4.
+// Customers (docs/design/data-model.md, "customers"). An erased customer
+// does not exist for any query here (ADR 0026); erasure.sql has the others.
 func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) (AppCustomer, error) {
 	row := q.db.QueryRow(ctx, createCustomer,
 		arg.ExternalRef,
@@ -101,12 +101,13 @@ func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) 
 		&i.Email,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ErasedAt,
 	)
 	return i, err
 }
 
 const getCustomer = `-- name: GetCustomer :one
-select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at from app.customers where id = $1
+select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at, erased_at from app.customers where id = $1 and erased_at is null
 `
 
 func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (AppCustomer, error) {
@@ -136,12 +137,51 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (AppCustomer, e
 		&i.Email,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ErasedAt,
+	)
+	return i, err
+}
+
+const getCustomerForDraft = `-- name: GetCustomerForDraft :one
+select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at, erased_at from app.customers where id = $1 and erased_at is null for key share
+`
+
+// The lock keeps the customer from being erased until the draft for it is
+// committed; the erasure then finds that draft.
+func (q *Queries) GetCustomerForDraft(ctx context.Context, id uuid.UUID) (AppCustomer, error) {
+	row := q.db.QueryRow(ctx, getCustomerForDraft, id)
+	var i AppCustomer
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ExternalRef,
+		&i.Kind,
+		&i.Name,
+		&i.TradingName,
+		&i.AddressLine1,
+		&i.AddressLine2,
+		&i.AddressLine3,
+		&i.City,
+		&i.PostCode,
+		&i.CountrySubdivision,
+		&i.CountryCode,
+		&i.VatID,
+		&i.LegalRegistrationID,
+		&i.EstablishedInDe,
+		&i.DefaultBuyerReference,
+		&i.ContactName,
+		&i.ContactPhone,
+		&i.ContactEmail,
+		&i.Email,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ErasedAt,
 	)
 	return i, err
 }
 
 const getCustomerForUpdate = `-- name: GetCustomerForUpdate :one
-select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at from app.customers where id = $1 for update
+select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at, erased_at from app.customers where id = $1 and erased_at is null for update
 `
 
 // PATCH reads, merges in Go, and writes the whole row; the row lock keeps a
@@ -173,13 +213,15 @@ func (q *Queries) GetCustomerForUpdate(ctx context.Context, id uuid.UUID) (AppCu
 		&i.Email,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ErasedAt,
 	)
 	return i, err
 }
 
 const listCustomers = `-- name: ListCustomers :many
-select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at from app.customers
-where ($1::text is null or external_ref = $1)
+select id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at, erased_at from app.customers
+where erased_at is null
+  and ($1::text is null or external_ref = $1)
   and ($2::timestamptz is null
        or (created_at, id) < ($2::timestamptz, $3::uuid))
 order by created_at desc, id desc
@@ -234,6 +276,7 @@ func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([
 			&i.Email,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ErasedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -267,7 +310,7 @@ update app.customers set
   contact_email           = $18,
   email                   = $19
 where id = $20
-returning id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at
+returning id, tenant_id, external_ref, kind, name, trading_name, address_line1, address_line2, address_line3, city, post_code, country_subdivision, country_code, vat_id, legal_registration_id, established_in_de, default_buyer_reference, contact_name, contact_phone, contact_email, email, created_at, updated_at, erased_at
 `
 
 type UpdateCustomerParams struct {
@@ -341,6 +384,7 @@ func (q *Queries) UpdateCustomer(ctx context.Context, arg UpdateCustomerParams) 
 		&i.Email,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ErasedAt,
 	)
 	return i, err
 }

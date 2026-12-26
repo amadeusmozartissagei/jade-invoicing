@@ -24,6 +24,7 @@ import (
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/contracttest"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/dbtest"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/invoicepdf"
+	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstore"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/objstoretest"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/typsttest"
 	"github.com/amadeusmozartissagei/jade-invoicing/apps/api/internal/worker"
@@ -668,5 +669,15 @@ func TestGivingUpRecordsTheFailureFirst(t *testing.T) {
 	s.wantStatuses(t, c.Key, id, "pdf failed")
 	if n := s.count(t, `select count(*) from pgmq.q_render_pdf`); n != 0 {
 		t.Errorf("%d messages left", n)
+	}
+}
+
+// withFiles is s with another store.
+func (s dbServer) withFiles(t *testing.T, files *objstore.Store) dbServer {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	return dbServer{
+		h:     New(Config{Logger: slog.New(slog.NewTextHandler(logs, nil)), DB: dbtest.APIPool(t), Files: files}),
+		admin: s.admin, logs: logs,
 	}
 }

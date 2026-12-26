@@ -63,7 +63,7 @@ func (h *handlers) ListInvoiceFiles(ctx context.Context, req api.ListInvoiceFile
 	if err != nil {
 		return nil, fmt.Errorf("list file statuses: %w", err)
 	}
-	rows, err := q.ListInvoiceFiles(ctx, req.Id)
+	rows, err := q.ListInvoiceFiles(ctx, []string{req.Id.String()})
 	if err != nil {
 		return nil, fmt.Errorf("list files: %w", err)
 	}
@@ -74,12 +74,22 @@ func (h *handlers) ListInvoiceFiles(ctx context.Context, req api.ListInvoiceFile
 			Kind: api.InvoiceFileKind(s.Kind), Status: api.InvoiceFileStatus(s.Status),
 		})
 	}
-	out.Body.Data = make([]api.InvoiceFile, 0, len(rows))
+	if out.Body.Data, err = h.fileBodies(ctx, rows); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var errStorageNotConfigured = errors.New("storage not configured: JADE_S3_* is not set")
+
+// fileBodies adds a download URL to each file.
+func (h *handlers) fileBodies(ctx context.Context, rows []store.AppInvoiceFile) ([]api.InvoiceFile, error) {
+	out := make([]api.InvoiceFile, 0, len(rows))
 	if len(rows) == 0 {
 		return out, nil
 	}
 	if h.files == nil {
-		return nil, errors.New("storage not configured: JADE_S3_* is not set")
+		return nil, errStorageNotConfigured
 	}
 	expires := time.Now().Add(downloadTTL).UTC().Truncate(time.Second)
 	for _, f := range rows {
@@ -87,7 +97,7 @@ func (h *handlers) ListInvoiceFiles(ctx context.Context, req api.ListInvoiceFile
 		if err != nil {
 			return nil, err
 		}
-		out.Body.Data = append(out.Body.Data, api.InvoiceFile{
+		out = append(out, api.InvoiceFile{
 			Kind: api.InvoiceFileKind(f.Kind), ContentType: f.ContentType, ByteSize: f.ByteSize,
 			Sha256: hex.EncodeToString(f.Sha256), GeneratorCheckedWith: f.GeneratorCheckedWith,
 			Url: u, UrlExpiresAt: expires,

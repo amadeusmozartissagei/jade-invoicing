@@ -75,6 +75,25 @@ func (s *Store) Put(ctx context.Context, key string, body []byte, contentType st
 	return nil
 }
 
+// DeletePrefix deletes every object whose key starts with prefix. It is safe
+// to repeat, and finds nothing the second time.
+func (s *Store) DeletePrefix(ctx context.Context, prefix string) error {
+	for {
+		page, err := s.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(prefix)})
+		if err != nil {
+			return fmt.Errorf("objstore: list %s: %w", prefix, err)
+		}
+		for _, o := range page.Contents {
+			if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: o.Key}); err != nil {
+				return fmt.Errorf("objstore: delete %s: %w", aws.ToString(o.Key), err)
+			}
+		}
+		if !aws.ToBool(page.IsTruncated) {
+			return nil
+		}
+	}
+}
+
 // PresignGet returns a SigV4 query-signed GET URL for key that expires after
 // ttl. It signs locally and does no I/O, so it does not check that the
 // object exists.
