@@ -134,6 +134,15 @@ paths:
       tags: [Tenant]
       operationId: createNumberSeries
       summary: Create a number series
+      description: |
+        A document takes the next number of its series when it is issued: `prefix`, then the counter with at
+        least `padding` digits. Numbers are unique in the whole tenant, so a series whose numbers another
+        series could also produce is refused (`conflict_series_prefix`). That is the case when both prefixes
+        are the same, or when one of them is the other one followed by digits only: `R-` and `R-2026`, but not
+        `R-` and `R-2026-`. The `default` series has no prefix, so a prefix cannot consist of digits only.
+
+        A series never changes and cannot be deleted. For a new year, create a new one. No `Location` is sent,
+        because there is no operation that reads one series.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -192,6 +201,9 @@ paths:
       description: |
         The full key is in this response only. A replay of this request returns `key: null` and
         `secret_redacted: true`; a client that lost the first response revokes the key and creates another.
+
+        A tenant has at most 20 keys that are neither revoked nor expired (`limit_reached`). `expires_at` must
+        be in the future. No `Location` is sent, because there is no operation that reads one key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -231,6 +243,9 @@ paths:
         Takes effect immediately. Revoking the key that makes the request is rejected
         (`cannot_revoke_current_key`), so a tenant cannot lock itself out by mistake. Revoking an
         already revoked key returns it unchanged.
+
+        Every request that starts after this response gets `401`. One that was already running may still
+        finish, within 10 seconds, but it can no longer create or revoke keys.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
@@ -710,6 +725,14 @@ paths:
         Only for an issued `invoice` or `corrected_invoice` (`payment_not_allowed` otherwise). Payments are
         never changed or deleted. When the payments reach `amount_due`, the invoice becomes `paid` and an
         `invoice.paid` event is sent once.
+
+        - Record what arrived, also when it is more than what is due: `amount_paid` can exceed `amount_due`.
+        - `paid_on` is the day the money arrived. It can be before the issue date, but not after today in the
+          tenant's time zone (`out_of_range`).
+        - Do not record money that is already in the invoice's `prepaid_amount`; `amount_due` is without it.
+        - A credit note is not a payment and changes neither `amount_due` nor `payment_status`.
+        - An invoice that is issued with nothing left to pay is `paid` from the start, and its `invoice.paid`
+          event is sent together with `invoice.issued`.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1346,7 +1369,7 @@ components:
         id: {type: string, format: uuid}
         code: {type: string}
         prefix: {type: string}
-        padding: {type: integer}
+        padding: {type: integer, description: The counter is filled with zeros up to this many digits}
         next_value:
           type: integer
           format: int64
@@ -1358,13 +1381,16 @@ components:
       required: [code, prefix, padding]
       properties:
         code: {type: string, pattern: '^[a-z0-9_-]{1,32}$'}
-        prefix: {type: string, maxLength: 40}
+        prefix:
+          type: string
+          maxLength: 40
+          pattern: '^[A-Za-z0-9._/-]*$'
+          description: Letters, digits, and `.` `_` `/` `-`
         padding: {type: integer, minimum: 1, maximum: 12}
 
     # ---------- API keys ----------
-    ApiKey:
+    ApiKeyFields:
       type: object
-      additionalProperties: false
       required: [id, name, prefix, expires_at, revoked_at, last_used_at, created_at]
       properties:
         id: {type: string, format: uuid}
@@ -1379,16 +1405,23 @@ components:
           format: date-time
           description: Updated at most once a minute
         created_at: {type: string, format: date-time}
+    ApiKey:
+      allOf:
+        - {$ref: '#/components/schemas/ApiKeyFields'}
+      unevaluatedProperties: false
     ApiKeyCreate:
       type: object
       additionalProperties: false
       required: [name]
       properties:
         name: {type: string, minLength: 1, maxLength: 100}
-        expires_at: {type: [string, 'null'], format: date-time}
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: In the future; absent or null means that the key does not expire
     ApiKeyCreated:
       allOf:
-        - {$ref: '#/components/schemas/ApiKey'}
+        - {$ref: '#/components/schemas/ApiKeyFields'}
         - type: object
           required: [key, secret_redacted]
           properties:
@@ -1399,6 +1432,7 @@ components:
             secret_redacted:
               type: boolean
               description: true when this is a replay and the key was removed
+      unevaluatedProperties: false
     ApiKeyList:
       type: object
       additionalProperties: false
@@ -1726,11 +1760,15 @@ components:
         amount_due: {$ref: '#/components/schemas/Amount'}
         amount_paid:
           allOf: [{$ref: '#/components/schemas/Amount'}]
-          description: Sum of recorded payments
+          description: Sum of recorded payments, without `prepaid_amount`; can exceed `amount_due`
         payment_status:
           type: [string, 'null']
           enum: [unpaid, partially_paid, paid, null]
-          description: Derived from payments; null for drafts and credit notes
+          description: |
+            Derived from payments: `paid` when `amount_paid` reaches `amount_due`, also when nothing was left to
+            pay. Null for drafts and credit notes. It says what was received, not what is still owed: nothing is
+            owed any more on a `voided` or `corrected` invoice, whatever this field says. The payments of a
+            voided invoice stay, and `amount_paid` is what the tenant has to give back.
         version:
           type: integer
           description: Increments on every draft edit; the `ETag` value
@@ -1830,7 +1868,7 @@ components:
         amount:
           allOf: [{$ref: '#/components/schemas/PositiveAmount'}]
           description: Greater than 0
-        paid_on: {type: string, format: date}
+        paid_on: {type: string, format: date, description: The day the money arrived; not in the future}
         method: {type: [string, 'null'], maxLength: 50}
         external_ref: {type: [string, 'null'], maxLength: 100}
     Payment:

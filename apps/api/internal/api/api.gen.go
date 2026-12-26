@@ -401,22 +401,11 @@ func (e TenantStatus) Valid() bool {
 type Amount = string
 
 // ApiKey defines model for ApiKey.
-type ApiKey struct {
-	CreatedAt time.Time                    `json:"created_at"`
-	ExpiresAt nullable.Nullable[time.Time] `json:"expires_at"`
-	Id        openapi_types.UUID           `json:"id"`
-
-	// LastUsedAt Updated at most once a minute
-	LastUsedAt nullable.Nullable[time.Time] `json:"last_used_at"`
-	Name       string                       `json:"name"`
-
-	// Prefix The public part of the key, to recognise it in logs and lists
-	Prefix    string                       `json:"prefix"`
-	RevokedAt nullable.Nullable[time.Time] `json:"revoked_at"`
-}
+type ApiKey = ApiKeyFields
 
 // ApiKeyCreate defines model for ApiKeyCreate.
 type ApiKeyCreate struct {
+	// ExpiresAt In the future; absent or null means that the key does not expire
 	ExpiresAt nullable.Nullable[time.Time] `json:"expires_at,omitempty"`
 	Name      string                       `json:"name"`
 }
@@ -442,6 +431,21 @@ type ApiKeyCreated struct {
 
 	// SecretRedacted true when this is a replay and the key was removed
 	SecretRedacted bool `json:"secret_redacted"`
+}
+
+// ApiKeyFields defines model for ApiKeyFields.
+type ApiKeyFields struct {
+	CreatedAt time.Time                    `json:"created_at"`
+	ExpiresAt nullable.Nullable[time.Time] `json:"expires_at"`
+	Id        openapi_types.UUID           `json:"id"`
+
+	// LastUsedAt Updated at most once a minute
+	LastUsedAt nullable.Nullable[time.Time] `json:"last_used_at"`
+	Name       string                       `json:"name"`
+
+	// Prefix The public part of the key, to recognise it in logs and lists
+	Prefix    string                       `json:"prefix"`
+	RevokedAt nullable.Nullable[time.Time] `json:"revoked_at"`
 }
 
 // ApiKeyList defines model for ApiKeyList.
@@ -747,7 +751,7 @@ type Invoice struct {
 	// Examples: 1190.00, 11900
 	AmountDue Amount `json:"amount_due"`
 
-	// AmountPaid Sum of recorded payments
+	// AmountPaid Sum of recorded payments, without `prepaid_amount`; can exceed `amount_due`
 	AmountPaid     Amount                    `json:"amount_paid"`
 	BuyerReference nullable.Nullable[string] `json:"buyer_reference"`
 
@@ -784,7 +788,10 @@ type Invoice struct {
 	// Parties Seller and buyer as copied at issue; empty while draft
 	Parties []InvoiceParty `json:"parties"`
 
-	// PaymentStatus Derived from payments; null for drafts and credit notes
+	// PaymentStatus Derived from payments: `paid` when `amount_paid` reaches `amount_due`, also when nothing was left to
+	// pay. Null for drafts and credit notes. It says what was received, not what is still owed: nothing is
+	// owed any more on a `voided` or `corrected` invoice, whatever this field says. The payments of a
+	// voided invoice stay, and `amount_paid` is what the tenant has to give back.
 	PaymentStatus      nullable.Nullable[InvoicePaymentStatus] `json:"payment_status"`
 	PaymentTerms       nullable.Nullable[string]               `json:"payment_terms"`
 	PrecedingInvoiceId nullable.Nullable[openapi_types.UUID]   `json:"preceding_invoice_id"`
@@ -839,7 +846,10 @@ type Invoice struct {
 	VoidedAt   nullable.Nullable[time.Time] `json:"voided_at"`
 }
 
-// InvoicePaymentStatus Derived from payments; null for drafts and credit notes
+// InvoicePaymentStatus Derived from payments: `paid` when `amount_paid` reaches `amount_due`, also when nothing was left to
+// pay. Null for drafts and credit notes. It says what was received, not what is still owed: nothing is
+// owed any more on a `voided` or `corrected` invoice, whatever this field says. The payments of a
+// voided invoice stay, and `amount_paid` is what the tenant has to give back.
 type InvoicePaymentStatus string
 
 // InvoiceTaxRounding The rounding rule applied to tax, recorded at issue; null while draft
@@ -1110,16 +1120,20 @@ type NumberSeries struct {
 	Id        openapi_types.UUID `json:"id"`
 
 	// NextValue The counter the next issued document will get
-	NextValue int64  `json:"next_value"`
-	Padding   int    `json:"padding"`
-	Prefix    string `json:"prefix"`
+	NextValue int64 `json:"next_value"`
+
+	// Padding The counter is filled with zeros up to this many digits
+	Padding int    `json:"padding"`
+	Prefix  string `json:"prefix"`
 }
 
 // NumberSeriesCreate defines model for NumberSeriesCreate.
 type NumberSeriesCreate struct {
 	Code    string `json:"code"`
 	Padding int    `json:"padding"`
-	Prefix  string `json:"prefix"`
+
+	// Prefix Letters, digits, and `.` `_` `/` `-`
+	Prefix string `json:"prefix"`
 }
 
 // OneTimeSecret defines model for OneTimeSecret.
@@ -1155,7 +1169,9 @@ type PaymentCreate struct {
 	Amount      PositiveAmount            `json:"amount"`
 	ExternalRef nullable.Nullable[string] `json:"external_ref,omitempty"`
 	Method      nullable.Nullable[string] `json:"method,omitempty"`
-	PaidOn      openapi_types.Date        `json:"paid_on"`
+
+	// PaidOn The day the money arrived; not in the future
+	PaidOn openapi_types.Date `json:"paid_on"`
 }
 
 // PositiveAmount A positive amount, as a decimal string
