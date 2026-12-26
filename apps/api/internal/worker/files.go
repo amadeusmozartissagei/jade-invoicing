@@ -31,7 +31,13 @@ var (
 // Storage keys hold the content hash, so an object is never replaced by
 // different bytes (ADR 0017, D2).
 func (t fileType) key(tenantID, invoiceID uuid.UUID, sha []byte) string {
-	return fmt.Sprintf("%s/%s/%s/%s.%s", tenantID, invoiceID, t.kind, hex.EncodeToString(sha), t.extension)
+	return FilePrefix(tenantID, invoiceID) + fmt.Sprintf("%s/%s.%s", t.kind, hex.EncodeToString(sha), t.extension)
+}
+
+// FilePrefix is what the keys of all files of one document start with, and
+// no other key.
+func FilePrefix(tenantID, invoiceID uuid.UUID) string {
+	return fmt.Sprintf("%s/%s/", tenantID, invoiceID)
 }
 
 // makeFile returns the handler of a queue that makes one kind of file:

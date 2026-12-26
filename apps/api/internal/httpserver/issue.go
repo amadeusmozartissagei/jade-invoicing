@@ -554,7 +554,7 @@ func draftComplete(t store.AppTenant, d *draft, errs *fieldErrors) {
 	}
 }
 
-// retentionUntil is the earliest date an issued document may be deleted
+// retentionUntil is the last day an issued document must be kept
 // (data-model.md, "Retention"):
 //
 //   - DE: 8 years from the end of the calendar year of issue [UStG-14b].

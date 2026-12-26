@@ -1,7 +1,8 @@
 // Package admin holds operations that run as postgres, outside the API and
 // its row-level security: creating a tenant with its first API key
-// (docs/design/data-model.md, "tenants") and queuing failed files again
-// (ADR 0019). Self-service signup comes with the dashboard.
+// (docs/design/data-model.md, "tenants"), creating a key for a tenant that
+// lost its last one (ADR 0026), and queuing failed files again (ADR 0019).
+// Self-service signup comes with the dashboard.
 package admin
 
 import (
@@ -74,10 +75,15 @@ func (in *TenantInput) Validate(now time.Time) error {
 	if in.KeyName == "" {
 		in.KeyName = "initial"
 	}
-	if in.KeyExpiresAt != nil && !in.KeyExpiresAt.After(now) {
-		errs = append(errs, errors.New("key expiry must be in the future"))
-	}
+	errs = append(errs, validExpiry(in.KeyExpiresAt, now))
 	return errors.Join(errs...)
+}
+
+func validExpiry(at *time.Time, now time.Time) error {
+	if at != nil && !at.After(now) {
+		return errors.New("key expiry must be in the future")
+	}
+	return nil
 }
 
 // Beginner is a pool or connection that can start a transaction.
@@ -98,7 +104,6 @@ func CreateTenant(ctx context.Context, db Beginner, in TenantInput) (Created, er
 	if in.JPTaxRounding != "" {
 		rounding = &in.JPTaxRounding
 	}
-	key, hash := apikey.Generate()
 
 	var c Created
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
@@ -114,32 +119,77 @@ func CreateTenant(ctx context.Context, db Beginner, in TenantInput) (Created, er
 		if _, err := tx.Exec(ctx, `insert into app.seller_profiles (tenant_id) values ($1)`, c.TenantID); err != nil {
 			return fmt.Errorf("insert seller profile: %w", err)
 		}
-		err = tx.QueryRow(ctx, `
-			insert into app.api_keys (tenant_id, name, prefix, secret_hash, expires_at)
-			values ($1, $2, $3, $4, $5)
-			returning id`,
-			c.TenantID, in.KeyName, key.Prefix, hash[:], in.KeyExpiresAt,
-		).Scan(&c.APIKeyID)
-		if err != nil {
-			return fmt.Errorf("insert api key: %w", err)
-		}
-		// No personal data in the audit log (data-model.md); the key's
-		// prefix is public and identifies it.
-		_, err = tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			insert into app.audit_log (tenant_id, actor_type, action, subject_type, subject_id, details)
-			values ($1, 'system', 'tenant.create', 'tenant', $1, '{}'),
-			       ($1, 'system', 'api_key.create', 'api_key', $2,
-			        jsonb_build_object('name', $3::text, 'prefix', $4::text))`,
-			c.TenantID, c.APIKeyID, in.KeyName, key.Prefix,
-		)
-		if err != nil {
+			values ($1, 'system', 'tenant.create', 'tenant', $1, '{}')`, c.TenantID); err != nil {
 			return fmt.Errorf("insert audit log: %w", err)
 		}
-		return nil
+		c, err = insertKey(ctx, tx, KeyInput{TenantID: c.TenantID, Name: in.KeyName, ExpiresAt: in.KeyExpiresAt})
+		return err
 	})
 	if err != nil {
 		return Created{}, err
 	}
-	c.Key = key.Full
+	return c, nil
+}
+
+// KeyInput describes a new key of an existing tenant.
+type KeyInput struct {
+	TenantID  uuid.UUID
+	Name      string
+	ExpiresAt *time.Time // nil means never
+}
+
+// Validate checks in, as TenantInput.Validate does.
+func (in KeyInput) Validate(now time.Time) error {
+	var errs []error
+	if in.Name == "" {
+		errs = append(errs, errors.New("name is required"))
+	}
+	return errors.Join(append(errs, validExpiry(in.ExpiresAt, now))...)
+}
+
+// CreateKey creates an API key for a tenant that has no working one left, so
+// that it cannot ask the API for one. The API's limit of active keys does
+// not hold here, because the lost keys count as active until somebody
+// revokes them. It must run as postgres, like CreateTenant.
+func CreateKey(ctx context.Context, db Beginner, in KeyInput) (Created, error) {
+	if err := in.Validate(time.Now()); err != nil {
+		return Created{}, err
+	}
+	var c Created
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
+		c, err = insertKey(ctx, tx, in)
+		return err
+	})
+	if err != nil {
+		return Created{}, err
+	}
+	return c, nil
+}
+
+// insertKey makes a key with its audit entry. The entry has no personal
+// data (data-model.md); the key's prefix is public and identifies it.
+func insertKey(ctx context.Context, tx pgx.Tx, in KeyInput) (Created, error) {
+	key, hash := apikey.Generate()
+	c := Created{TenantID: in.TenantID, Key: key.Full}
+	err := tx.QueryRow(ctx, `
+		insert into app.api_keys (tenant_id, name, prefix, secret_hash, expires_at)
+		select id, $2, $3, $4, $5 from app.tenants where id = $1
+		returning id`,
+		in.TenantID, in.Name, key.Prefix, hash[:], in.ExpiresAt,
+	).Scan(&c.APIKeyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Created{}, fmt.Errorf("no tenant has the ID %s", in.TenantID)
+	}
+	if err != nil {
+		return Created{}, fmt.Errorf("insert api key: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		insert into app.audit_log (tenant_id, actor_type, action, subject_type, subject_id, details)
+		values ($1, 'system', 'api_key.create', 'api_key', $2, jsonb_build_object('name', $3::text, 'prefix', $4::text))`,
+		in.TenantID, c.APIKeyID, in.Name, key.Prefix); err != nil {
+		return Created{}, fmt.Errorf("insert audit log: %w", err)
+	}
 	return c, nil
 }

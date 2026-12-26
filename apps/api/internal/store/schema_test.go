@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -581,7 +582,13 @@ func TestInsertOnlyTables(t *testing.T) {
 			del := fmt.Sprintf("delete from app.%s where tenant_id = $1", table)
 
 			wantSQLState(t, inTenant(t, api, ten, exec(t, update, ten.ID)), errPrivilege)
-			wantSQLState(t, inTenant(t, api, ten, exec(t, del, ten.ID)), errPrivilege)
+			// The API may delete these two once their document's retention
+			// period is over (ADR 0026).
+			wantDel := errPrivilege
+			if table == "invoice_files" || table == "payments" {
+				wantDel = errImmutable
+			}
+			wantSQLState(t, inTenant(t, api, ten, exec(t, del, ten.ID)), wantDel)
 
 			// As postgres, inside a transaction that is always rolled back, so
 			// a broken trigger cannot wipe the table. CASCADE gets past the
@@ -870,4 +877,107 @@ func TestKeysAndSeriesChangeOnlyAsDesigned(t *testing.T) {
 		_, err := admin.Exec(ctx, "update app.api_keys set revoked_at = null where id = $1", key)
 		wantSQLState(t, err, errImmutable)
 	})
+}
+
+// ADR 0026, criterion 11: the database keeps an issued document, its payments,
+// and its files until retention_until has passed, whoever asks.
+func TestIssuedDocumentsAreKeptUntilTheirRetentionEnds(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	admin, api := dbtest.AdminPool(t), dbtest.APIPool(t)
+	ten := newTenant(t, admin, "DE")
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(berlin)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+
+	issued := func(until time.Time) uuid.UUID {
+		var id uuid.UUID
+		mustInTenant(t, api, ten, func(tx pgx.Tx) error {
+			id = newDraft(t, tx, ten, newCustomer(t, tx, ten), "invoice", nil)
+			next, err := store.New(tx).TakeNextNumber(ctx, ten.SeriesID)
+			if err != nil {
+				return err
+			}
+			if _, err := store.New(tx).MarkInvoiceIssued(ctx, store.MarkInvoiceIssuedParams{
+				ID: id, SequenceValue: next.SequenceValue, Number: next.Number, IssueDate: issueDay,
+				RetentionUntil: until, TaxRounding: ten.Rounding,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `insert into app.payments (tenant_id, invoice_id, amount, paid_on) values ($1, $2, 1, $3)`, ten.ID, id, issueDay); err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `insert into app.invoice_files (tenant_id, invoice_id, kind, storage_path, content_type, byte_size, sha256)
+				values ($1, $2, 'pdf', 'test/invoice.pdf', 'application/pdf', 1, $3)`, ten.ID, id, make([]byte, 32))
+			return err
+		})
+		return id
+	}
+	// In the order the foreign keys ask for.
+	deletes := []string{
+		"delete from app.payments where invoice_id = $1", "delete from app.invoice_files where invoice_id = $1", "delete from app.invoices where id = $1",
+	}
+
+	kept := issued(today)
+	for _, sql := range deletes {
+		wantSQLState(t, inTenant(t, api, ten, exec(t, sql, kept)), errImmutable)
+		_, err := admin.Exec(ctx, sql, kept)
+		wantSQLState(t, err, errImmutable)
+	}
+	over := issued(today.AddDate(0, 0, -1))
+	wantSQLState(t, inTenant(t, api, ten, exec(t, "update app.payments set amount = 2 where invoice_id = $1", over)), errPrivilege)
+	for _, sql := range deletes {
+		mustInTenant(t, api, ten, exec(t, sql, over))
+	}
+	for table, want := range map[string]int{"app.invoices": 1, "app.payments": 1, "app.invoice_files": 1} {
+		var n int
+		if err := admin.QueryRow(ctx, "select count(*) from "+table+" where tenant_id = $1", ten.ID).Scan(&n); err != nil || n != want {
+			t.Errorf("%s: %d rows left, want %d (%v)", table, n, want, err)
+		}
+	}
+}
+
+// ADR 0026, E1: an erased row that still has data in any column is refused.
+// The columns come from the catalog, so one that is added later is covered.
+func TestAnErasedCustomerHasNoData(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	admin, api := dbtest.AdminPool(t), dbtest.APIPool(t)
+	ten := newTenant(t, admin, "DE")
+	var id uuid.UUID
+	mustInTenant(t, api, ten, func(tx pgx.Tx) error {
+		id = newCustomer(t, tx, ten)
+		_, err := store.New(tx).EraseCustomer(ctx, id)
+		return err
+	})
+
+	rows, err := admin.Query(ctx, `select column_name, data_type from information_schema.columns
+		where table_schema = 'app' and table_name = 'customers'
+		  and column_name not in ('id', 'tenant_id', 'kind', 'created_at', 'updated_at', 'erased_at')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type column struct{ Name, Type string }
+	columns, err := pgx.CollectRows(rows, pgx.RowToStructByPos[column])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) < 18 {
+		t.Fatalf("found %d columns, want at least 18", len(columns))
+	}
+	for _, c := range columns {
+		value := "'DE'" // fits country_code's own check, too
+		if c.Type == "boolean" {
+			value = "true"
+		}
+		_, err := admin.Exec(ctx, "update app.customers set "+c.Name+" = "+value+" where id = $1", id)
+		if err == nil {
+			t.Errorf("%s can be set on an erased customer", c.Name)
+			continue
+		}
+		wantConstraint(t, err, errCheck, "customers_erased_is_empty")
+	}
 }

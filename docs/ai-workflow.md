@@ -421,4 +421,16 @@ Built by an agent in its own worktree with a written brief, while others worked 
 - **Results that proved nothing.** One "12 passed" was the log of the run before. One run failed because ten browsers left no computing time for the PDF renderer. Three groups of Go tests, started side by side, took each other's queue messages. All were repeated.
 - **Interrupted** by a usage limit and by full contexts. The work continued from the commits and a summary.
 - **Not checked:** production. The setup script ran only against the local API.
+
+### 2026-12-26: Slice 8, first part: erasure and export (ADR 0026)
+
+Built by an agent in its own worktree with a written brief, while another one built the demo. The brief asked for an inventory of personal data, a contract for erasure and export, and three leftovers; the agent wrote 14 acceptance criteria and made the decisions Hamza had delegated.
+
+- **A source corrected our own notes.** They said that the duty to keep invoices overrides the right to erasure. The article names EU and member state law only, so this holds for a German tenant and not for a Japanese one with a customer in the EU. Three documents were changed.
+- **A job was not built.** "Delete after the retention period" sounds like a nightly job. Both countries have cases in which the period is longer, and the platform cannot see them.
+- **A leftover was refused.** Reversing a payment would break "`invoice.paid` is sent exactly once". The ADR says why instead of building half of it.
+- **A fix found a second case.** The brief named the NUL character in texts. A query parameter that is not UTF-8 gave the same `500`.
+- **Mutation check.** 43 mutations. One showed a missing case: the credit note of a void could have counted as an open claim.
+- **Results that proved nothing.** Fifteen mutations "failed" only because a new test file did not compile yet, and two runs at the same time deleted each other's databases. All of them ran again, from a copy of the commit and with separate names.
+- **Not strictly test-first.** The tests of erasure and export were written together with the handlers. Those for the NUL character failed first.
 - **Review.** By the same agent, on its own diff. No second pair of eyes yet.

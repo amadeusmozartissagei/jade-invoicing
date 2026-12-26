@@ -79,3 +79,31 @@ func TestObjectsNeedAValidSignature(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0026, E10: all objects below the prefix, and no others.
+func TestDeletePrefix(t *testing.T) {
+	s := objstoretest.Store(t)
+	ctx := context.Background()
+	doc, other := "test/"+uuid.NewString()+"/", "test/"+uuid.NewString()+"/"
+	urls := map[string]int{}
+	for key, want := range map[string]int{doc + "pdf/a.pdf": 404, doc + "xrechnung/b.xml": 404, other + "pdf/a.pdf": 200} {
+		if err := s.Put(ctx, key, []byte("synthetic"), "application/pdf"); err != nil {
+			t.Fatal(err)
+		}
+		u, err := s.PresignGet(ctx, key, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		urls[u] = want
+	}
+	for range 2 { // the second time there is nothing left
+		if err := s.DeletePrefix(ctx, doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for u, want := range urls {
+		if code, _ := get(t, u); code != want && (want == 200 || code < 400) {
+			t.Errorf("GET = %d, want %d", code, want)
+		}
+	}
+}

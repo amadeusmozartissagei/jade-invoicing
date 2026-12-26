@@ -119,7 +119,7 @@ func (h *handlers) ListPayments(ctx context.Context, req api.ListPaymentsRequest
 	} else if err != nil {
 		return nil, fmt.Errorf("read invoice: %w", err)
 	}
-	rows, err := q.ListPayments(ctx, req.Id)
+	rows, err := q.ListPayments(ctx, []string{req.Id.String()})
 	if err != nil {
 		return nil, fmt.Errorf("list payments: %w", err)
 	}

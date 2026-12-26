@@ -339,16 +339,23 @@ func customerNotFound(ctx context.Context) api.Problem {
 	return problem.New(problem.NotFound, RequestID(ctx), "No such customer.")
 }
 
-// audit records a change in the request's transaction. details holds only
-// field names, never values, so the audit log stays free of personal data
-// (data-model.md, "audit_log"; ADR 0014).
+// audit records a change in the request's transaction, with the names of the
+// changed fields and never their values.
 func audit(ctx context.Context, action, subjectType string, subject uuid.UUID, fields []string) error {
-	details := []byte("{}")
+	details := map[string]any{}
 	if fields != nil {
-		var err error
-		if details, err = json.Marshal(map[string][]string{"fields": fields}); err != nil {
-			return err
-		}
+		details["fields"] = fields
+	}
+	return auditDetails(ctx, action, subjectType, subject, details)
+}
+
+// auditDetails is audit with other details. They never hold personal data,
+// because the audit log is never erased (data-model.md, "audit_log"; ADR
+// 0014, ADR 0026).
+func auditDetails(ctx context.Context, action, subjectType string, subject uuid.UUID, details map[string]any) error {
+	b, err := json.Marshal(details)
+	if err != nil {
+		return err
 	}
 	tr := tenantFrom(ctx)
 	requestID := RequestID(ctx)
@@ -358,7 +365,7 @@ func audit(ctx context.Context, action, subjectType string, subject uuid.UUID, f
 		SubjectType: &subjectType,
 		SubjectID:   &subject,
 		RequestID:   &requestID,
-		Details:     string(details),
+		Details:     string(b),
 	}); err != nil {
 		return fmt.Errorf("audit %s: %w", action, err)
 	}

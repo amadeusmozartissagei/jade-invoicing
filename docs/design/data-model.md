@@ -58,7 +58,7 @@ erDiagram
 - **Times:** `timestamptz`. Business dates (issue date, supply date, due date) are `date`, taken in the tenant's time zone.
 - **Money (D1):** plain `numeric` for amounts, checked by `app.fits_currency(x, currency)`: at most 16 integer digits (the contract's limit) and no more decimals than `app.minor_units(currency)`, which returns 2 for EUR and 0 for JPY. Not `numeric(18,2)`, because a column with a scale silently rounds `0.125` to `0.13` before any check sees it, and an amount with too many decimals must be rejected (ADR 0011). `invoices` has the check as a constraint; child tables (lines, breakdowns, payments) get it in the trigger that already reads the parent invoice. Quantity and unit price are `numeric(18,6)`, because EN 16931 limits neither (see [germany-en16931-calculation.md](../domain/germany-en16931-calculation.md#decimals)). Never a float, in SQL or Go; Go uses `shopspring/decimal`.
 - **Codes as `text` with `check` constraints**, not Postgres enums, because adding a value to a check is a plain migration and the values read the same in SQL, Go, and JSON.
-- **Personal data** columns are marked *PII* below. In phase 1 they are plain text; phase 4 adds field-level encryption and the retention and erasure rules.
+- **Personal data** columns are marked *PII* below. They are plain text; field-level encryption is not planned ([roadmap](../roadmap.md)). What happens to each when a customer is erased is in ADR 0026.
 - `created_at` and `updated_at` on mutable tables, `created_at` only on insert-only tables.
 
 ## Roles and row-level security (D2)
@@ -142,8 +142,9 @@ The tenant's customers (the buyers).
 | `default_buyer_reference` | BT-10 | Falls back to `-` [BMF-FAQ Q6] |
 | `contact_name`, `contact_phone`, `contact_email` | BT-56 to BT-58 | *PII* |
 | `email` | BT-49 | Delivery address for invoices. *PII*. Required for XRechnung [PEPPOL-EN16931-R010] |
+| `erased_at` | | Null until the customer is erased |
 
-No hard delete through the API: a customer referenced by an issued invoice must stay. Erasure (phase 4) will blank the personal fields of this row; the invoices keep their own copies under the retention rules.
+No hard delete: a customer that an issued invoice refers to must stay. Erasing it empties every column above except `kind`, sets `name` to `[erased]`, and sets `erased_at`; a check constraint refuses an erased row with anything else in it. Its issued documents keep their own copies and are restricted, which is derived from `erased_at` and not stored on them (ADR 0026).
 
 ### `number_series` (S, I, U: `next_value` only)
 
@@ -338,7 +339,7 @@ The signature scheme, retry schedule, and payload format are in [api.md](api.md#
 | `request_id` | Links to the API logs |
 | `details` | jsonb. **No personal data**, so an erasure never has to edit the audit log |
 
-Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, number series create, webhook endpoint changes (`webhook_endpoint.disable` by the system after a `410`), a redelivery, a failed file queued again (`invoice_file.requeue`, ADR 0019). Reads are not audited in phase 1.
+Written in the same transaction as the change it records. Phase 1 actions: API key create and revoke, customer create and update (field names only, ADR 0014), invoice create, issue, void, and correct, credit note issue, payment record, number series create, webhook endpoint changes (`webhook_endpoint.disable` by the system after a `410`), a redelivery, a failed file queued again (`invoice_file.requeue`, ADR 0019), a customer and a document erased (`customer.erase` with counts, `invoice.erase` with number and dates, ADR 0026). Reads are not audited.
 
 ## Invoice lifecycle
 
@@ -365,11 +366,11 @@ stateDiagram-v2
 Triggers, so the rule holds even if the Go code has a bug:
 
 - **`invoices`, before update:** a draft may change freely, except that it may only move to `draft` or `issued`. An issued invoice may only move to `voided` or `corrected`, and only `status`, `voided_at`, `void_reason`, `corrected_at`, and `updated_at` may change; the trigger compares `to_jsonb(new)` and `to_jsonb(old)` without those keys. A voided or corrected invoice cannot change.
-- **`invoices`, before delete:** only drafts.
+- **`invoices`, before delete:** drafts, and issued documents whose `retention_until` has passed in the tenant's time zone (`app.retention_over`, ADR 0026).
 - **`invoice_lines`, `invoice_tax_breakdowns`, `invoice_parties`, before insert, update, and delete:** the parent invoice must be a draft. The trigger reads the parent with `for share`, so it waits for a concurrent issue to commit and then sees the new status. When the parent is gone (a draft deleted with its lines by cascade), the change is allowed.
 - **`payments`:** before insert, the invoice must be `issued` and not a credit note.
 - The same parent-reading triggers check that child amounts fit the invoice's currency (no yen decimals), since a `check` constraint cannot read another table.
-- **Insert-only tables** (`invoice_files`, `payments`, `events`, `webhook_attempts`, `audit_log`): `jade_api` has no `UPDATE` or `DELETE` grant, and a statement-level trigger rejects `UPDATE`, `DELETE`, and `TRUNCATE` for any role.
+- **Insert-only tables** (`invoice_files`, `payments`, `events`, `webhook_attempts`, `audit_log`): `jade_api` has no `UPDATE` or `DELETE` grant, and a statement-level trigger rejects `UPDATE`, `DELETE`, and `TRUNCATE` for any role. The exception is `DELETE` on `invoice_files` and `payments`: a row-level trigger allows it once their document's `retention_until` has passed (ADR 0026).
 - **Errors** from these triggers use their own SQLSTATEs: `JD001` (an issued document, its children, or an insert-only row changed), `JD002` (a payment for an invoice that cannot be paid), `JD003` (too many decimals for the currency) (ADR 0011).
 
 ## Invoice numbering (D6)
@@ -412,7 +413,7 @@ Implemented in `apps/api/internal/invoicecalc` (ADR 0015). Tests assert exact am
 - **DE:** 8 years from the end of the calendar year of issue, so 31 Dec of the issue year + 8. [UStG-14b]
 - **JP:** 7 years counted from the day after two months have passed since the end of the taxable period of issue, using the tenant's `fiscal_year_end_month`. [NTA-LEAFLET p.11]
 
-Nothing is deleted when the date passes. Phase 4 lists expired documents for the tenant to confirm, because German periods can be extended while a tax assessment is open (see [retention-and-gdpr.md](../domain/retention-and-gdpr.md)).
+It is the last day the document must be kept, and nothing is deleted when it passes. `GET /v1/invoices?retention_ended=true` lists those documents, and the tenant erases each one, because the duty can last longer in both countries (ADR 0026, [retention-and-gdpr.md](../domain/retention-and-gdpr.md)).
 
 ## Indexes beyond keys and unique constraints
 

@@ -154,10 +154,12 @@ Tenants and their first API key are created by an admin script in phase 1 (data 
 |---|---|
 | `POST /v1/customers` | Create. `external_ref` is unique per tenant (`409 conflict_external_ref`) |
 | `GET /v1/customers` | List, filter by `external_ref` |
-| `GET /v1/customers/{id}` | Read |
+| `GET /v1/customers/{id}` | Read. An erased customer answers `404`, like an unknown one |
 | `PATCH /v1/customers/{id}` | Merge patch. Issued invoices keep their own copy, so editing is safe |
+| `POST /v1/customers/{id}/erase` | Empty the customer and delete its drafts. The answer counts the documents that are kept, restricted, and says until when (ADR 0026) |
+| `GET /v1/customers/{id}/export` | Everything about one customer, also after an erasure. A page ends after 100 documents or about 3 MB (ADR 0026) |
 
-No delete (data model): erasure arrives in phase 4.
+No `DELETE`: the row stays because issued documents refer to it, and an erasure answers with what is left.
 
 ### Invoices, credit notes, corrected invoices
 
@@ -166,12 +168,13 @@ One resource for all three document types (D3).
 | Method and path | Purpose |
 |---|---|
 | `POST /v1/invoices` | Create a draft. `document_type` is `invoice`, `credit_note`, or `corrected_invoice`; the last two need `preceding_invoice_id` |
-| `GET /v1/invoices` | List and filter |
+| `GET /v1/invoices` | List and filter. Restricted documents are left out unless `restricted=true` asks for them; `retention_ended=true` lists those that may be erased (ADR 0026) |
 | `GET /v1/invoices/{id}` | Read, with lines, tax breakdown, totals, status, and the derived payment state. This is the **status polling** endpoint |
 | `PATCH /v1/invoices/{id}` | Edit a draft (A4, A5) |
 | `DELETE /v1/invoices/{id}` | Delete a draft |
 | `POST /v1/invoices/{id}/issue` | Issue: check completeness, assign the number, freeze. `409 invoice_incomplete` lists what is missing. In Germany that includes what an XRechnung needs, when the customer is a business established there and the seller is no small business (ADR 0020), and reverse charge is refused unless both sides are established there (ADR 0024) |
 | `POST /v1/invoices/{id}/void` | Void an issued invoice or corrected invoice (D4). Body: `reason`. Returns the voided original and the full credit note issued with it, which names the invoice and the reason in the document's language |
+| `POST /v1/invoices/{id}/erase` | Erase an issued document after its retention period, with the statement that no duty to keep it is left (ADR 0026) |
 | `GET /v1/invoices/{id}/files` | Files with signed download URLs, and the status of each file (A8) |
 | `POST /v1/invoices/{id}/payments` | Record a payment (D9). More than the amount due is accepted; a date in the future is not (ADR 0025) |
 | `GET /v1/invoices/{id}/payments` | List payments |

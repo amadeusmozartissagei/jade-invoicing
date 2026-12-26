@@ -168,6 +168,65 @@ export interface paths {
         patch: operations["patchCustomer"];
         trace?: never;
     };
+    "/customers/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a customer's data
+         * @description Deletes everything about the customer that no law makes the tenant keep: its details and its drafts.
+         *     This cannot be undone. Afterwards the customer answers `404` (ADR 0026).
+         *
+         *     Issued documents stay as they are until their retention period is over, but restricted: they have
+         *     `restricted_at`, are in no list without `restricted=true`, and nothing new can refer to them. They can
+         *     still be read by ID, paid, and voided. An invoice that is not paid yet does not stop the erasure;
+         *     `open_documents` counts them.
+         *
+         *     Safe to repeat, also with another `Idempotency-Key`: the answer has the current state.
+         */
+        post: operations["eraseCustomer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/customers/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Export a customer's data
+         * @description Everything this API holds about one customer: its details, and every document with its lines, parties,
+         *     payments, and files, newest first. For a request for access or for a copy of the data (Art. 15 and 20
+         *     GDPR). It also works for an erased customer, whose issued documents are kept (ADR 0026).
+         *
+         *     Check the export before passing it on: a document can also name other people, such as a contact person.
+         *
+         *     One answer has up to 100 documents and fewer when they are large; `next_cursor` continues. The links to
+         *     the files work for a few minutes.
+         */
+        get: operations["exportCustomer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/invoices": {
         parameters: {
             query?: never;
@@ -179,6 +238,9 @@ export interface paths {
          * List invoices, credit notes, and corrected invoices
          * @description For browsing, not for syncing: a row whose transaction commits late can be missed while paging.
          *     Use webhooks to keep a copy in sync.
+         *
+         *     Documents of erased customers are left out, unless `restricted` or `retention_ended` asks for them
+         *     (ADR 0026).
          */
         get: operations["listInvoices"];
         put?: never;
@@ -281,6 +343,40 @@ export interface paths {
          *     shows the date of the return (ADR 0019); a German one keeps the original's.
          */
         post: operations["voidInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/invoices/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a document whose retention period is over
+         * @description Deletes an issued document with its files and payments. This cannot be undone. Nothing is ever deleted
+         *     without this call (ADR 0026).
+         *
+         *     `retention_until` is the earliest date, not always the last one. Before the call, the tenant checks that
+         *     no duty to keep the document is left, and says so with `no_duty_to_keep`:
+         *
+         *     - Germany: the period does not end while a tax assessment for which the document matters is still open
+         *       (§ 147 Abs. 3 AO).
+         *     - Japan: books of a business year with a loss are kept for ten years, not seven.
+         *
+         *     `409 retention_not_over`: the date has not passed, or the document is a draft, which `DELETE` removes.
+         *     `409 document_referenced`: a credit note or corrected invoice still refers to this document; erase that
+         *     one first.
+         */
+        post: operations["eraseInvoice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -798,6 +894,41 @@ export interface components {
             data: components["schemas"]["Customer"][];
             next_cursor: components["schemas"]["NextCursor"];
         };
+        CustomerErasure: {
+            /** Format: uuid */
+            customer_id: string;
+            /**
+             * Format: date-time
+             * @description When the customer was erased; a repeated request does not change it
+             */
+            erased_at: string;
+            /** @description Drafts that this request deleted */
+            deleted_drafts: number;
+            /** @description Issued documents that are kept, restricted */
+            kept_documents: number;
+            /** @description Of the kept documents, issued invoices that are not fully paid */
+            open_documents: number;
+            /**
+             * Format: date
+             * @description The latest `retention_until` of the kept documents; null when there are none
+             */
+            kept_until: string | null;
+        };
+        CustomerExport: {
+            /** Format: uuid */
+            customer_id: string;
+            /** Format: date-time */
+            erased_at: string | null;
+            /** @description The customer's details; null once erased */
+            customer: components["schemas"]["Customer"] | null;
+            documents: components["schemas"]["ExportedDocument"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        ExportedDocument: {
+            invoice: components["schemas"]["Invoice"];
+            payments: components["schemas"]["Payment"][];
+            files: components["schemas"]["InvoiceFile"][];
+        };
         InvoiceLineInput: {
             /** @description BT-153 */
             name: string;
@@ -1019,9 +1150,15 @@ export interface components {
             parties: components["schemas"]["InvoiceParty"][];
             /**
              * Format: date
-             * @description Earliest date the document may be deleted under the jurisdiction's retention rule
+             * @description Last day the document must be kept under the jurisdiction's retention rule; the duty can last longer (ADR 0026)
              */
             retention_until: string | null;
+            /**
+             * Format: date-time
+             * @description When the customer was erased. The document is kept because tax law asks for it, and must not be used for
+             *     anything else (ADR 0026). Null for all other documents.
+             */
+            restricted_at: string | null;
             /** Format: date-time */
             issued_at: string | null;
             /** Format: date-time */
@@ -1037,6 +1174,19 @@ export interface components {
         InvoiceList: {
             data: components["schemas"]["Invoice"][];
             next_cursor: components["schemas"]["NextCursor"];
+        };
+        InvoiceErase: {
+            /**
+             * @description The tenant has checked that no law makes it keep the document any longer
+             * @constant
+             */
+            no_duty_to_keep: true;
+        };
+        InvoiceErasure: {
+            /** Format: uuid */
+            invoice_id: string;
+            /** Format: date-time */
+            erased_at: string;
         };
         VoidRequest: {
             reason: string;
@@ -1862,6 +2012,77 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    eraseCustomer: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Unique per operation, scoped to the tenant; a UUID v4 is recommended. Send it as a quoted string, as
+                 *     the IETF draft specifies (`Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"`); an unquoted value
+                 *     is also accepted. 1 to 255 printable ASCII characters inside the quotes. Valid for 24 hours. A repeat
+                 *     must send the same method, path, and body bytes.
+                 * @example "8e03978e-40d5-43e8-bc93-6894a57f9324"
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was deleted and what is kept */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerErasure"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableContent"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportCustomer: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page, used with the same filters. Opaque. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The customer's data */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerExport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     listInvoices: {
         parameters: {
             query?: {
@@ -1872,6 +2093,16 @@ export interface operations {
                 created_after?: string;
                 /** @description Exclusive upper bound on `created_at` */
                 created_before?: string;
+                /**
+                 * @description `true`: only documents of erased customers. `false`: only the others, which is the default without
+                 *     `retention_ended=true`.
+                 */
+                restricted?: boolean;
+                /**
+                 * @description `true`: only issued documents whose `retention_until` has passed, also those of erased customers. The
+                 *     tenant decides whether to erase them.
+                 */
+                retention_ended?: boolean;
                 /** @description The `next_cursor` of the previous page, used with the same filters. Opaque. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -2136,6 +2367,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoidResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["UnprocessableContent"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    eraseInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Unique per operation, scoped to the tenant; a UUID v4 is recommended. Send it as a quoted string, as
+                 *     the IETF draft specifies (`Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"`); an unquoted value
+                 *     is also accepted. 1 to 255 printable ASCII characters inside the quotes. Valid for 24 hours. A repeat
+                 *     must send the same method, path, and body bytes.
+                 * @example "8e03978e-40d5-43e8-bc93-6894a57f9324"
+                 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "no_duty_to_keep": true
+                 *     }
+                 */
+                "application/json": components["schemas"]["InvoiceErase"];
+            };
+        };
+        responses: {
+            /** @description The document is erased */
+            200: {
+                headers: {
+                    "Request-Id": components["headers"]["RequestId"];
+                    "Idempotent-Replayed": components["headers"]["IdempotentReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceErasure"];
                 };
             };
             400: components["responses"]["BadRequest"];

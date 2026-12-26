@@ -66,6 +66,14 @@ Every error response is an RFC 9457 problem details object (`application/problem
 
 `409` · **Payment not allowed.** Payments can only be recorded on an issued `invoice` or `corrected_invoice`, not on a draft, a credit note, or a voided or corrected document.
 
+### `retention_not_over`
+
+`409` · **Retention period is not over.** The document must still be kept, until the day named in `detail`. A draft has no retention period: delete it with `DELETE /v1/invoices/{id}`.
+
+### `document_referenced`
+
+`409` · **Another document refers to this one.** A credit note or corrected invoice refers to the document, so it cannot be erased first. Erase that one, or delete it when it is a draft.
+
 ### `conflict_external_ref`
 
 `409` · **External reference already used.** Another customer of this tenant has the same `external_ref`.

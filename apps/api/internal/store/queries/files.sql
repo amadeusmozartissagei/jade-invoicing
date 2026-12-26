@@ -9,7 +9,7 @@ values (app.current_tenant_id(), @invoice_id, @kind, @storage_path, @content_typ
 on conflict (invoice_id, kind) do nothing;
 
 -- name: ListInvoiceFiles :many
-select * from app.invoice_files where invoice_id = @invoice_id order by kind;
+select * from app.invoice_files where invoice_id = any((@invoice_ids::text[])::uuid[]) order by invoice_id, kind;
 
 -- name: InsertInvoiceFileJob :exec
 -- One row for each file a document will have, from issue until the file

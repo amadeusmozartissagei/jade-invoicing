@@ -61,6 +61,7 @@ type AppCustomer struct {
 	Email                 *string
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
+	ErasedAt              *time.Time
 }
 
 type AppEvent struct {

@@ -14,10 +14,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pb33f/libopenapi"
 	validator "github.com/pb33f/libopenapi-validator"
@@ -91,12 +94,15 @@ func (v *Validator) Check(r *http.Request, method, specPath string, body []byte)
 		req.Body = io.NopCloser(bytes.NewReader(body))
 	}
 
+	out := Outcome{Params: notText(r.URL.Query())}
+	// The only way to write NUL in JSON; anything else is not worth decoding
+	// a valid body for.
+	mayHaveNUL := bytes.Contains(body, []byte(`\u0000`))
 	ok, errs := v.v.ValidateHttpRequestSync(req)
-	if ok {
-		return Outcome{}, nil
+	if ok && !mayHaveNUL {
+		return out, nil
 	}
 
-	var out Outcome
 	var failures []*verrors.SchemaValidationFailure
 	bodyFailed := false
 	for _, e := range errs {
@@ -112,7 +118,7 @@ func (v *Validator) Check(r *http.Request, method, specPath string, body []byte)
 			return Outcome{}, fmt.Errorf("unexpected validation failure (%s/%s): %s", e.ValidationType, e.ValidationSubType, e.Message)
 		}
 	}
-	if !bodyFailed {
+	if !bodyFailed && !mayHaveNUL {
 		return out, nil
 	}
 
@@ -122,17 +128,54 @@ func (v *Validator) Check(r *http.Request, method, specPath string, body []byte)
 	dec.UseNumber()
 	if dec.Decode(&doc) == nil {
 		nullNotAllowed(doc, out.Fields)
-		if root := v.bodySchema(method, specPath, req.Header.Get("Content-Type")); root != nil {
+		if root := v.bodySchema(method, specPath, req.Header.Get("Content-Type")); root != nil && bodyFailed {
 			unknownFields(root, doc, "", &out.Fields)
 		}
+		nulCharacters(doc, "", &out.Fields)
 	}
-	if len(out.Fields) == 0 {
+	if len(out.Fields) == 0 && bodyFailed {
 		// The library rejected the body for a reason none of the rules above
 		// recognised. Still a 422, never a silent pass.
 		out.Fields = []api.FieldError{{Pointer: "", Code: CodeInvalidValue, Detail: "The request body does not match the schema."}}
 	}
 	sort.SliceStable(out.Fields, func(i, j int) bool { return out.Fields[i].Pointer < out.Fields[j].Pointer })
 	return out, nil
+}
+
+// notText reports query parameters that Postgres cannot store as text or
+// compare with it. Their names may be of the same kind, so no name is
+// repeated in the answer.
+func notText(query url.Values) []string {
+	for name, values := range query {
+		for _, s := range slices.Concat(values, []string{name}) {
+			if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+				return []string{"A query parameter is not UTF-8 text or has a NUL character"}
+			}
+		}
+	}
+	return nil
+}
+
+// nulCharacters reports every string in v with a NUL character, unless its
+// field has an error already. NUL is the one character that Postgres cannot
+// store, and the contract has no way to say so for all strings (ADR 0026).
+// Field names need no check: an unknown one is an error of its own.
+func nulCharacters(v any, ptr string, out *[]api.FieldError) {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, el := range val {
+			nulCharacters(el, ptr+"/"+escape(k), out)
+		}
+	case []any:
+		for i, el := range val {
+			nulCharacters(el, ptr+"/"+strconv.Itoa(i), out)
+		}
+	case string:
+		known := slices.ContainsFunc(*out, func(f api.FieldError) bool { return f.Pointer == ptr })
+		if strings.ContainsRune(val, 0) && !known {
+			*out = append(*out, api.FieldError{Pointer: ptr, Code: CodeInvalidValue, Detail: "The NUL character (\\u0000) is not allowed"})
+		}
+	}
 }
 
 // fieldErrors maps the library's failures to one field error per pointer.
