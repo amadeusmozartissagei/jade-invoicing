@@ -764,9 +764,13 @@ paths:
       operationId: createWebhookEndpoint
       summary: Register a webhook endpoint
       description: |
-        The signing secret is in this response only (a replay returns `secret: null` and
-        `secret_redacted: true`). The URL must be `https://` on port 443; addresses that resolve to private,
-        loopback, or link-local networks are refused when delivering.
+        The signing secret is in this response only. Repeating the request with the same `Idempotency-Key`
+        returns the same endpoint with `secret: null` and `secret_redacted: true`, because secrets are never
+        stored for a replay. If the first response was lost, rotate the secret.
+
+        The URL must be `https://` on port 443, without a user name or password (`url_not_allowed`). Private,
+        loopback, link-local, and other reserved addresses are never contacted: a URL that names one as a
+        number is refused here, and a host name is checked each time an event is sent.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -795,6 +799,7 @@ paths:
         '415': {$ref: '#/components/responses/UnsupportedMediaType'}
         '422': {$ref: '#/components/responses/UnprocessableContent'}
         '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
 
   /webhook-endpoints/{id}:
     parameters:
@@ -823,6 +828,9 @@ paths:
       description: |
         JSON Merge Patch. There is no delete; disable an endpoint with `enabled: false`. Enabling it again
         clears `disabled_reason`.
+
+        A disabled endpoint gets no new deliveries. One that falls due while the endpoint is disabled becomes
+        `dead` and can be redelivered later. A new `url` applies to deliveries that are still waiting, too.
       requestBody:
         required: true
         content:
@@ -854,8 +862,9 @@ paths:
       summary: Rotate the signing secret
       description: |
         Returns the new secret once. For 24 hours deliveries carry two signatures, one per secret, so the
-        receiver can switch without losing events. A replay returns `secret: null` and
-        `secret_redacted: true`.
+        receiver can switch without losing events. Rotating again within that time drops the oldest secret.
+        Repeating the request with the same `Idempotency-Key` returns `secret: null` and
+        `secret_redacted: true` and does not rotate again; rotate with a new key if the response was lost.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
@@ -874,6 +883,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/UnprocessableContent'}
         '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
 
   /webhook-endpoints/{id}/deliveries:
     parameters:
@@ -1138,6 +1148,13 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     InternalError:
       description: Unexpected server error. Carries no internal details; quote `request_id`.
+      headers:
+        Request-Id: {$ref: '#/components/headers/RequestId'}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    ServiceUnavailable:
+      description: This server is not set up to store webhook secrets (`webhooks_unavailable`)
       headers:
         Request-Id: {$ref: '#/components/headers/RequestId'}
       content:
@@ -1803,9 +1820,8 @@ components:
         created_at: {type: string, format: date-time}
 
     # ---------- webhooks ----------
-    WebhookEndpoint:
+    WebhookEndpointFields:
       type: object
-      additionalProperties: false
       required: [id, url, event_types, enabled, disabled_reason, previous_secret_expires_at, created_at, updated_at]
       properties:
         id: {type: string, format: uuid}
@@ -1824,6 +1840,10 @@ components:
           description: While set, deliveries are also signed with the previous secret
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    WebhookEndpoint:
+      allOf:
+        - {$ref: '#/components/schemas/WebhookEndpointFields'}
+      unevaluatedProperties: false
     WebhookEndpointList:
       type: object
       additionalProperties: false
@@ -1865,8 +1885,9 @@ components:
         enabled: {type: boolean}
     WebhookEndpointCreated:
       allOf:
-        - {$ref: '#/components/schemas/WebhookEndpoint'}
+        - {$ref: '#/components/schemas/WebhookEndpointFields'}
         - {$ref: '#/components/schemas/OneTimeSecret'}
+      unevaluatedProperties: false
     WebhookSecretRotated:
       allOf:
         - {$ref: '#/components/schemas/OneTimeSecret'}
@@ -1901,7 +1922,9 @@ components:
         last_response_status: {type: [integer, 'null']}
         last_error:
           type: [string, 'null']
-          description: Short description of the last failure; never contains the request body
+          description: |
+            Why the last attempt failed, in a few fixed words, such as `response status 503` or
+            `no answer within 15 seconds`; null after a success. Never contains the request or the response body.
         succeeded_at: {type: [string, 'null'], format: date-time}
         created_at: {type: string, format: date-time}
     WebhookDeliveryList:

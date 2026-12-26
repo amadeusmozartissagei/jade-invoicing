@@ -1358,7 +1358,8 @@ type WebhookDelivery struct {
 	Id            openapi_types.UUID           `json:"id"`
 	LastAttemptAt nullable.Nullable[time.Time] `json:"last_attempt_at"`
 
-	// LastError Short description of the last failure; never contains the request body
+	// LastError Why the last attempt failed, in a few fixed words, such as `response status 503` or
+	// `no answer within 15 seconds`; null after a success. Never contains the request or the response body.
 	LastError          nullable.Nullable[string]    `json:"last_error"`
 	LastResponseStatus nullable.Nullable[int]       `json:"last_response_status"`
 	NextAttemptAt      nullable.Nullable[time.Time] `json:"next_attempt_at"`
@@ -1375,22 +1376,7 @@ type WebhookDeliveryList struct {
 }
 
 // WebhookEndpoint defines model for WebhookEndpoint.
-type WebhookEndpoint struct {
-	CreatedAt time.Time `json:"created_at"`
-
-	// DisabledReason Why the platform disabled the endpoint, e.g. after `410 Gone`
-	DisabledReason nullable.Nullable[string] `json:"disabled_reason"`
-	Enabled        bool                      `json:"enabled"`
-
-	// EventTypes Empty means all event types, including ones added later
-	EventTypes []EventType        `json:"event_types"`
-	Id         openapi_types.UUID `json:"id"`
-
-	// PreviousSecretExpiresAt While set, deliveries are also signed with the previous secret
-	PreviousSecretExpiresAt nullable.Nullable[time.Time] `json:"previous_secret_expires_at"`
-	UpdatedAt               time.Time                    `json:"updated_at"`
-	Url                     string                       `json:"url"`
-}
+type WebhookEndpoint = WebhookEndpointFields
 
 // WebhookEndpointCreate defines model for WebhookEndpointCreate.
 type WebhookEndpointCreate struct {
@@ -1423,6 +1409,24 @@ type WebhookEndpointCreated struct {
 	SecretRedacted bool      `json:"secret_redacted"`
 	UpdatedAt      time.Time `json:"updated_at"`
 	Url            string    `json:"url"`
+}
+
+// WebhookEndpointFields defines model for WebhookEndpointFields.
+type WebhookEndpointFields struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// DisabledReason Why the platform disabled the endpoint, e.g. after `410 Gone`
+	DisabledReason nullable.Nullable[string] `json:"disabled_reason"`
+	Enabled        bool                      `json:"enabled"`
+
+	// EventTypes Empty means all event types, including ones added later
+	EventTypes []EventType        `json:"event_types"`
+	Id         openapi_types.UUID `json:"id"`
+
+	// PreviousSecretExpiresAt While set, deliveries are also signed with the previous secret
+	PreviousSecretExpiresAt nullable.Nullable[time.Time] `json:"previous_secret_expires_at"`
+	UpdatedAt               time.Time                    `json:"updated_at"`
+	Url                     string                       `json:"url"`
 }
 
 // WebhookEndpointList defines model for WebhookEndpointList.
@@ -1494,6 +1498,9 @@ type PreconditionFailed = Problem
 
 // PreconditionRequired RFC 9457 problem details
 type PreconditionRequired = Problem
+
+// ServiceUnavailable RFC 9457 problem details
+type ServiceUnavailable = Problem
 
 // Unauthorized RFC 9457 problem details
 type Unauthorized = Problem
@@ -3391,6 +3398,15 @@ type PreconditionRequiredApplicationProblemPlusJSONResponse struct {
 	Body Problem
 
 	Headers PreconditionRequiredResponseHeaders
+}
+
+type ServiceUnavailableResponseHeaders struct {
+	RequestId *string
+}
+type ServiceUnavailableApplicationProblemPlusJSONResponse struct {
+	Body Problem
+
+	Headers ServiceUnavailableResponseHeaders
 }
 
 type UnauthorizedResponseHeaders struct {
@@ -7459,6 +7475,25 @@ func (response CreateWebhookEndpoint500ApplicationProblemPlusJSONResponse) Visit
 	return err
 }
 
+type CreateWebhookEndpoint503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CreateWebhookEndpoint503ApplicationProblemPlusJSONResponse) VisitCreateWebhookEndpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetWebhookEndpointRequestObject struct {
 	Id Id `json:"id"`
 }
@@ -8080,6 +8115,25 @@ func (response RotateWebhookSecret500ApplicationProblemPlusJSONResponse) VisitRo
 		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
 	}
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateWebhookSecret503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RotateWebhookSecret503ApplicationProblemPlusJSONResponse) VisitRotateWebhookSecretResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RequestId != nil {
+		w.Header().Set("Request-Id", fmt.Sprint(*response.Headers.RequestId))
+	}
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
