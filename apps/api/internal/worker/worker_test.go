@@ -274,6 +274,9 @@ func TestPDFAndItsXMLShowTheSame(t *testing.T) {
 					}
 				}
 			}
+			if strings.Contains(page, "0%") {
+				t.Error("the page shows a rate of 0%")
+			}
 			if seen < 45 {
 				t.Errorf("only %d values compared", seen)
 			}
