@@ -74,6 +74,10 @@ Every error response is an RFC 9457 problem details object (`application/problem
 
 `409` · **Series code already used.** The tenant already has a number series with this `code`.
 
+### `conflict_series_prefix`
+
+`409` · **Series could repeat a number.** With this `prefix`, the new series could produce a number that another series of the tenant can produce, too: the prefixes are equal, or the longer one is the shorter one followed only by digits. `detail` names the other series. End the prefix with a character that is not a digit, such as `2026-` instead of `2026`.
+
 ### `cannot_revoke_current_key`
 
 `409` · **Cannot revoke the current key.** The request tries to revoke the API key it was made with. Use another key, so the tenant does not lock itself out by mistake.

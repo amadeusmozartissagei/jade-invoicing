@@ -12,6 +12,67 @@ import (
 	"github.com/google/uuid"
 )
 
+const insertNumberSeries = `-- name: InsertNumberSeries :one
+insert into app.number_series (tenant_id, code, prefix, padding)
+values (app.current_tenant_id(), $1, $2, $3)
+returning id, tenant_id, code, prefix, padding, next_value, created_at, updated_at
+`
+
+type InsertNumberSeriesParams struct {
+	Code    string
+	Prefix  string
+	Padding int16
+}
+
+func (q *Queries) InsertNumberSeries(ctx context.Context, arg InsertNumberSeriesParams) (AppNumberSeries, error) {
+	row := q.db.QueryRow(ctx, insertNumberSeries, arg.Code, arg.Prefix, arg.Padding)
+	var i AppNumberSeries
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Code,
+		&i.Prefix,
+		&i.Padding,
+		&i.NextValue,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listNumberSeries = `-- name: ListNumberSeries :many
+select id, tenant_id, code, prefix, padding, next_value, created_at, updated_at from app.number_series order by created_at, id
+`
+
+func (q *Queries) ListNumberSeries(ctx context.Context) ([]AppNumberSeries, error) {
+	rows, err := q.db.Query(ctx, listNumberSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AppNumberSeries
+	for rows.Next() {
+		var i AppNumberSeries
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Code,
+			&i.Prefix,
+			&i.Padding,
+			&i.NextValue,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInvoice = `-- name: LockInvoice :one
 select id, status, document_type, series_id, preceding_invoice_id, version
 from app.invoices

@@ -59,6 +59,8 @@ func registerV1(mux *http.ServeMux, cfg Config) {
 	route("GET /v1/tenant", wrapper.GetTenant)
 	route("GET /v1/seller-profile", wrapper.GetSellerProfile)
 	route("PUT /v1/seller-profile", wrapper.PutSellerProfile)
+	route("GET /v1/number-series", wrapper.ListNumberSeries)
+	route("POST /v1/number-series", wrapper.CreateNumberSeries)
 	route("GET /v1/customers", wrapper.ListCustomers)
 	route("POST /v1/customers", wrapper.CreateCustomer)
 	route("GET /v1/customers/{id}", wrapper.GetCustomer)

@@ -30,3 +30,11 @@ set status          = 'issued',
     tax_rounding    = @tax_rounding::text
 where id = @id
   and status = 'draft';
+
+-- name: ListNumberSeries :many
+select * from app.number_series order by created_at, id;
+
+-- name: InsertNumberSeries :one
+insert into app.number_series (tenant_id, code, prefix, padding)
+values (app.current_tenant_id(), @code, @prefix, @padding)
+returning *;
