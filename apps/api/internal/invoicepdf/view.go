@@ -195,6 +195,10 @@ func buildView(in Input) (view, error) {
 		}
 		add(label, s)
 	}
+	// A German document can state both, and its XML then does (ADR 0020).
+	if s := l.dateOrPeriod(nil, in.SupplyPeriodStart, in.SupplyPeriodEnd); s != "" && in.SupplyDate != nil && !jp {
+		add(periodLabel, s)
+	}
 	if returnInvoice && in.Preceding != nil {
 		p := in.Preceding
 		if s := l.dateOrPeriod(p.SupplyDate, p.SupplyPeriodStart, p.SupplyPeriodEnd); s != "" {
